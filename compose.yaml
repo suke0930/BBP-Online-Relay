@@ -1,0 +1,49 @@
+# Central Relay。UDPのみを ${BBP_RELAY_BIND_IP:-127.0.0.1} の 24873 へ公開し、
+# 管理HTTPはhost loopbackの 24874 だけへpublishする（通常はSSH tunnel経由）。
+name: bbp-online-relay
+
+services:
+  relay:
+    image: bbp-online-relay:local
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 2s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      BBP_RELAY_ADMIN_USER: "${BBP_RELAY_ADMIN_USER:-admin}"
+      BBP_RELAY_ADMIN_TOKEN_HASH: "${BBP_RELAY_ADMIN_TOKEN_HASH:?set BBP_RELAY_ADMIN_TOKEN_HASH in .env}"
+      # `:-` ではなく `-` を使い、明示的な空値を検証器へ届ける（既定で黙殺しない）。
+      BBP_RELAY_PREAUTH_RATE_BPS: "${BBP_RELAY_PREAUTH_RATE_BPS-1024}"
+      BBP_RELAY_PREAUTH_BURST_BYTES: "${BBP_RELAY_PREAUTH_BURST_BYTES-4096}"
+    ports:
+      - "${BBP_RELAY_BIND_IP:-127.0.0.1}:24873:24873/udp"
+      - "127.0.0.1:24874:24874/tcp"
+    volumes:
+      - "${BBP_RELAY_GEOIP_DIR:-./geoip}:/geoip:ro"
+      - relay-data:/data
+    command:
+      - bbp-relay
+      - --bind
+      - 0.0.0.0:24873
+      - --admin-bind
+      - 0.0.0.0:24874
+      - --public-listener
+      - "${BBP_RELAY_BIND_IP:-127.0.0.1}:24873"
+      - --capture-socket
+      - /tmp/bbp-relay-capture.sock
+      - --ban-file
+      - /data/bans.json
+      - --country-db
+      - /geoip/dbip-country-lite.mmdb
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  relay-data:
+    name: bbp-online-relay-data

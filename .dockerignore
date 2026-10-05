@@ -1,0 +1,11 @@
+# Allowlist: ignore the whole build context, then re-include only what the
+# Dockerfile copies. This keeps .env, .venv, logs/, captures/, geoip MMDBs,
+# tests/ and old assets out of the build context even if `COPY .` is used.
+**
+!pyproject.toml
+!README.md
+!LICENSE
+!bbp_relay
+!bbp_relay/**
+bbp_relay/**/__pycache__
+bbp_relay/**/*.py[cod]

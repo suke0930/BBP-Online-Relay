@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly DB-IP Country Lite update for BBP Relay
+
+[Timer]
+OnCalendar=monthly
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

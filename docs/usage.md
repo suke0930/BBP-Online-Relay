@@ -1,22 +1,24 @@
-# Relay Server Operation Guide
+# Relay Server Operations Guide
 
 [English](usage.md) | [日本語](usage_ja.md)
 
-This guide is for administrators hosting their own relay server. For 3DS installation and Rosalina menu usage, see [Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online). Participating 3DS consoles must configure the same relay server IPv4 address and UDP port.
+This guide explains how to set up and operate a custom `bbp-relay` server. For 3DS client setup and controls, refer to [Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online).
 
-## Python Deployment
+## Getting Started
 
-Python 3.12 or newer is required. Clone the repository and install it into a virtual environment under an unprivileged user:
+### Running with Python
+
+Python 3.12 or newer is required.
 
 ```sh
 git clone https://github.com/suke0930/BBP-Online-Relay.git
 cd BBP-Online-Relay
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install .
+pip install .
 ```
 
-Generate a token for admin Basic authentication and derive its hash:
+Generate a random token and derive its hash for admin dashboard authentication:
 
 ```sh
 python -c 'import secrets; print(secrets.token_urlsafe(32))'
@@ -29,57 +31,10 @@ Set the generated hash in your environment and launch the server:
 export BBP_RELAY_ADMIN_USER=admin
 export BBP_RELAY_ADMIN_TOKEN_HASH='<generated-hash>'
 mkdir -p data
-bbp-relay --bind 0.0.0.0:24873 --admin-bind 127.0.0.1:24874 \
-  --ban-file data/bans.json
+bbp-relay --bind 0.0.0.0:24873 --admin-bind 127.0.0.1:24874 --ban-file data/bans.json
 ```
 
-`BBP_RELAY_ADMIN_USER` defaults to `admin` if omitted.
-
-## Networking and Admin Dashboard
-
-The relay server receives UDP traffic from 3DS consoles on port `24873` (`--bind` defaults to `0.0.0.0:24873`). For local LAN play, point 3DS consoles to the server's LAN IPv4 address. For internet play, configure the server's publicly reachable IPv4 address on the 3DS.
-
-If the server is behind a NAT router, configure UDP port forwarding on port `24873` to the server's local IP, and ensure the port is open in your host firewall or cloud security groups. Binding to `0.0.0.0` is standard; the server interface does not require the public IPv4 address to be assigned locally. You can also specify `--public-listener <public-ip>:24873` to show your external address on the admin dashboard.
-
-The admin HTTP interface binds to `127.0.0.1:24874` by default. **Never expose the unencrypted admin HTTP port directly to the internet.** Access it locally on the host machine, or use a secure channel (such as an SSH tunnel, VPN, or a TLS reverse proxy) when managing a remote server.
-
-For example, to access a remote host via SSH port forwarding:
-
-```sh
-ssh -N -L 24874:127.0.0.1:24874 remote-user@relay.example
-```
-
-Open `http://127.0.0.1:24874` in your browser. The username is `BBP_RELAY_ADMIN_USER`, and the password is the generated plain token. `Relay RTT` measures the round-trip latency between the 3DS and the relay server. `client.id` is a user-configurable identifier on the 3DS and is not used for authentication. You can ban malicious clients by `client.id` or IPv4 address/CIDR from the dashboard.
-
-## Lifecycle, Updates, and Data Persistence
-
-To update, pull the latest code and reinstall into the virtual environment:
-
-```sh
-git pull
-. .venv/bin/activate
-python -m pip install .
-```
-
-Active rooms and player sessions reside solely in memory and reset on restart. The ban list persists in the JSON file specified by `--ban-file` (defaults to `bbp-relay-bans.json` in Python, or `/data/bans.json` in Docker). To maintain file integrity, perform backups and restores while avoiding concurrent writes.
-
-### Backup and Restore (Python)
-
-The ban list is stored in the JSON file specified by `--ban-file`. When performing backups or restores, copy the file while the server is stopped or without write contention:
-
-```sh
-# Backup
-cp data/bans.json data/bans-backup.json
-
-# Restore (perform while server is stopped)
-cp data/bans-backup.json data/bans.json
-```
-
----
-
-## Docker Compose
-
-You can also run the relay using Docker Compose:
+### Running with Docker Compose
 
 ```sh
 # Build local image
@@ -93,71 +48,52 @@ docker run --rm bbp-online-relay:local python3 -c 'import secrets; print(secrets
 docker run --rm -it bbp-online-relay:local bbp-relay --hash-admin-token
 ```
 
-Set the generated hash in `BBP_RELAY_ADMIN_TOKEN_HASH` in `.env`.
-
-`BBP_RELAY_BIND_IP` specifies the host IPv4 interface for UDP port publishing. The default `127.0.0.1` restricts access to localhost. Use `0.0.0.0` to listen on all interfaces. The admin dashboard is published strictly to host loopback `127.0.0.1:24874`.
-
-Start the service:
+Set the generated hash in `BBP_RELAY_ADMIN_TOKEN_HASH` in `.env`. To accept traffic from your LAN or the internet, set `BBP_RELAY_BIND_IP` in `.env` to `0.0.0.0` or your desired interface address.
 
 ```sh
 docker compose up -d
 docker compose logs -f relay
 ```
 
-To stop the service, run `docker compose stop relay`. Access the admin dashboard locally or through your preferred secure remote connection.
+To stop the service, run `docker compose stop relay`.
 
-To update:
+## Networking and Admin Dashboard
+
+- **Relay UDP Port**: Binds to port `24873` by default. Configure router port forwarding and host firewall rules as needed.
+- **Admin Dashboard**: Accessible locally at `http://127.0.0.1:24874` by default.
+  - Username: `BBP_RELAY_ADMIN_USER` (defaults to `admin`)
+  - Password: The generated plain token
+  - The admin interface uses unencrypted HTTP. Do not expose it directly to the public internet. When managing a remote server, access it securely via a VPN, reverse proxy, or SSH port forwarding.
+
+## Data and Backups
+
+- Active rooms and player sessions reside solely in memory and reset whenever the server restarts.
+- The ban list persists in the file specified by `--ban-file` (or `/data/bans.json` inside the Docker volume).
+
+Backups and restores can be performed by copying the ban file while the server is stopped or without write contention:
 
 ```sh
-git pull
-docker compose up -d --build
-```
+# Python
+cp data/bans.json data/bans-backup.json
+cp data/bans-backup.json data/bans.json
 
-The ban list is stored inside the named volume `bbp-online-relay-data` at `/data/bans.json`.
-
-### Backup and Restore (Docker Compose)
-
-Under Docker Compose, the ban list is stored at `/data/bans.json` inside the named volume. Use `docker compose cp` to backup and restore:
-
-```sh
-# Backup
+# Docker Compose
 docker compose cp relay:/data/bans.json ./bans-backup.json
-
-# Restore (stop container first)
-docker compose stop relay
 docker compose cp ./bans-backup.json relay:/data/bans.json
-docker compose start relay
 ```
-
----
 
 ## Optional Features
 
 ### GeoIP Country Display
 
-GeoIP databases are not bundled. Refer to the terms and attribution requirements of [DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite).
+To display country flags for connected clients on the admin dashboard, download an MMDB database such as [DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite).
 
-Under Python, download the current database using the included script and pass `--country-db`:
-
-```sh
-. .venv/bin/activate
-python tools/update_geoip.py --destination geoip/dbip-country-lite.mmdb
-```
-
-```sh
-bbp-relay --bind 0.0.0.0:24873 --admin-bind 127.0.0.1:24874 \
-  --ban-file data/bans.json --country-db geoip/dbip-country-lite.mmdb
-```
-
-Under Docker Compose, place the `.mmdb` file on the host directory specified by `BBP_RELAY_GEOIP_DIR` (defaults to `./geoip`). The container mounts this directory read-only to `/geoip` and loads `/geoip/dbip-country-lite.mmdb`. After updating the file, restart the container:
-
-```sh
-docker compose restart relay
-```
+- Python: Run `python tools/update_geoip.py --destination geoip/dbip-country-lite.mmdb` and pass `--country-db geoip/dbip-country-lite.mmdb` when starting `bbp-relay`.
+- Docker Compose: Place the file at `./geoip/dbip-country-lite.mmdb` on the host; the container loads it automatically.
 
 ### Edge Forwarder
 
-`bbp-relay-edge` is an optional lightweight UDP forwarder that can sit between 3DS consoles and the central relay. It forwards encrypted UDP datagrams without inspecting or modifying payloads:
+A lightweight UDP forwarder that can sit in front of the central relay to forward encrypted packets without modifying payloads:
 
 ```sh
 bbp-relay-edge --listen 0.0.0.0:24873 --relay relay.example:24873
@@ -165,28 +101,14 @@ bbp-relay-edge --listen 0.0.0.0:24873 --relay relay.example:24873
 
 ### Packet Capture (Debugging)
 
-For protocol analysis and troubleshooting, `bbp-relay-capture` can record decrypted packets handled by the relay in PCAPNG format.
-
-Under Python, pass `--capture-socket /tmp/bbp-relay-capture.sock` when launching `bbp-relay`. Run the collector in a separate terminal:
+For protocol analysis and troubleshooting, `bbp-relay-capture` can record decrypted packets in PCAPNG format:
 
 ```sh
-.venv/bin/bbp-relay-capture --socket /tmp/bbp-relay-capture.sock \
-  --output capture.pcapng
+# Python (launch bbp-relay with --capture-socket /tmp/bbp-relay-capture.sock)
+.venv/bin/bbp-relay-capture --socket /tmp/bbp-relay-capture.sock --output capture.pcapng
+
+# Docker Compose
+docker compose exec -T relay bbp-relay-capture --socket /tmp/bbp-relay-capture.sock --output - > capture.pcapng
 ```
 
-Under Docker Compose, the capture socket is enabled by default. Stream capture output to host storage:
-
-```sh
-docker compose exec -T relay bbp-relay-capture \
-  --socket /tmp/bbp-relay-capture.sock --output - > capture.pcapng
-```
-
-Capture files contain decrypted game traffic and player information; handle them with care. The resulting `.pcapng` file can be analyzed directly with Wireshark.
-
----
-
-## Security and Privacy Model
-
-- **Encrypted Transport**: Traffic between the 3DS and the relay is encrypted using Noise NN (`ChaCha20-Poly1305` / `BLAKE2b`).
-- **Relay Decryption**: The relay server decrypts all inner datagrams to route packets between peers. Noise NN does not authenticate server identity. Connect only to operators you trust.
-- **Data Minimization**: Room states and player sessions exist only in memory and vanish on restart. Only administrative ban records and optional GeoIP/captures persist to disk.
+Captures contain decrypted gameplay traffic; handle them with care. The resulting `.pcapng` file can be analyzed directly with Wireshark.

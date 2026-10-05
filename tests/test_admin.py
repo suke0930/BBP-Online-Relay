@@ -170,3 +170,34 @@ def test_admin_http_boundary_and_timed_out_command_is_cancelled():
         server.shutdown()
         server.server_close()
         thread.join()
+
+def test_admin_http_rejects_hostile_auth_and_json_without_dropping():
+    token = "T" * 40
+    server = admin.create_admin_server(("127.0.0.1", 0), b"x", queue.Queue(),
+                                       "admin", admin.hash_admin_token(token))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def request(method, authorization, body=None, headers=()):
+        connection = http.client.HTTPConnection(*server.server_address, timeout=2)
+        connection.putrequest(method, "/api/bans")
+        connection.putheader("Authorization", authorization)
+        for name, value in headers:
+            connection.putheader(name, value)
+        if body is not None:
+            connection.putheader("Content-Length", str(len(body)))
+        connection.endheaders(body)
+        return connection.getresponse().status
+
+    try:
+        for credential in ("\u00fc:x", "admin:\u00fc"):
+            encoded = base64.b64encode(credential.encode()).decode()
+            assert request("GET", "Basic " + encoded) == 401
+        assert request("GET", "B\u00e4sic eDp4".encode("latin-1")) == 401
+        valid = "Basic " + base64.b64encode(f"admin:{token}".encode()).decode()
+        assert request("POST", valid, b"[" * 15000,
+                       (("Content-Type", "application/json"), ("X-BBP-Admin", "1"))) == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()

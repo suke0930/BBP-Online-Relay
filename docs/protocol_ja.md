@@ -67,8 +67,6 @@ v4はNoise NNで確立した接続状態を使い、ChaCha20-Poly1305で保護�
 
 通常の`DATA`はChaCha20-Poly1305で受動的な盗み見を防ぎ、改ざんを検出します。再送拒否窓は重複データグラムを拒否します。`ERROR`は暗号化・認証されません。Noise NNはサーバー認証を行わないため、能動的中間者攻撃は防げません。
 
-3DS側の暗号実装は[Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online)にあります。本リポジトリには含めません。Relayは`cryptography==50.0.1`を使います。
-
 ## v3内側プロトコル
 
 v3はv4 `DATA`を復号した後の内容です。平文v3は受け付けません。32バイト固定ヘッダーを使います。
@@ -163,10 +161,3 @@ v3はv4 `DATA`を復号した後の内容です。平文v3は受け付けませ�
 `dst_node == 0xFFFF`では`FLAG_BROADCAST`、それ以外では`FLAG_UNICAST`が必要です。受信した`scope`が送信元クライアントの`scope`と一致しなければ破棄します。`host`の`scope`は`room_id`、`guest`の`scope`は`membership_id`です。Relayは保存済みの`role`と部屋の所属情報から宛先を決め、相手ごとに`scope`を設定し直します。`host`と`role`未確定の宛先には`room_id`、`guest`にはその`membership_id`を入れます。
 
 Relayは`src_node`、`dst_node`、`channel`、`source_generation`、ペイロードを変更しません。`reserved`は0にし、`payload_len`と`checksum`はペイロードから計算し直します。ペイロードは同じバイト列のまま中継します。
-
-## 関連
-
-- v4の実装: [`bbp_relay/transport.py`](../bbp_relay/transport.py)
-- v3の実装: [`bbp_relay/protocol.py`](../bbp_relay/protocol.py)
-- 運用ガイド: [`usage_ja.md`](usage_ja.md)
-- README: [`README_ja.md`](../README_ja.md)

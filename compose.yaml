@@ -1,5 +1,5 @@
-# Central Relay。UDPのみを ${BBP_RELAY_BIND_IP:-127.0.0.1} の 24873 へ公開し、
-# 管理HTTPはhost loopbackの 24874 だけへpublishする（通常はSSH tunnel経由）。
+# BBP Online Relay。UDPのみを ${BBP_RELAY_BIND_IP:-127.0.0.1} の 24873 へ公開し、
+# 管理HTTPはhost loopbackの 24874 だけへpublishする。
 name: bbp-online-relay
 
 services:

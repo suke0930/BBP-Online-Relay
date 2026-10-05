@@ -8,9 +8,9 @@
 [Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online) を導入した3DS同士で、製品版『大合奏！バンドブラザーズP』のローカル無線合奏（UDS /「近くの人と合奏」）をインターネット経由で中継するサーバーです。
 
 ```text
-3DS A (BBP) ⇄ nwm::UDS ⇄ Luma3DS-BBP-Online ⇄ UDP v4 暗号化 ─┐
-                                                       ├─ bbp-relay
-3DS B (BBP) ⇄ nwm::UDS ⇄ Luma3DS-BBP-Online ⇄ UDP v4 暗号化 ─┘
+3DS A (BBP) ⇄ ローカル無線 (UDS) ⇄ Luma3DS-BBP-Online ⇄ UDP v4 暗号化 ─┐
+                                                                 ├─ bbp-relay
+3DS B (BBP) ⇄ ローカル無線 (UDS) ⇄ Luma3DS-BBP-Online ⇄ UDP v4 暗号化 ─┘
 ```
 
 参加する各3DSは同じ中継サーバーへ接続します。Luma3DS-BBP-Online が本体の UDS 通信を UDP へ渡し、本リポジトリの `bbp-relay` が暗号化通信を復号して合奏データを相手へ転送します。リレーサーバーはゲーム内容を解釈・保存せず、音源や楽曲データの配信も行いません。参加者全員が製品版を持っている必要があります。1台のソフトから配信して遊ぶ「ダウンロードプレイ」には対応していません。
@@ -48,12 +48,13 @@
 git clone https://github.com/suke0930/BBP-Online-Relay.git
 cd BBP-Online-Relay
 
-# 設定ファイルの準備
+# イメージのビルドと管理用トークンハッシュの生成
+docker compose build
+docker run --rm -it bbp-online-relay:local bbp-relay --hash-admin-token
+
+# 設定ファイルの準備（.env の BBP_RELAY_ADMIN_TOKEN_HASH へハッシュを設定）
 umask 077
 cp .env.example .env
-
-# 管理用トークンハッシュの生成（.env の BBP_RELAY_ADMIN_TOKEN_HASH へ設定）
-docker compose run --rm -it relay bbp-relay --hash-admin-token
 
 # 起動
 docker compose up -d
@@ -112,7 +113,7 @@ python -m build
 
 ## 謝辞
 
-本プロジェクトの開発には、GPTやDeepSeekなどのAIを使用しています。
+本プロジェクトの開発には生成AIツールを活用しています。
 
 - [任天堂株式会社](https://www.nintendo.co.jp/)と「大合奏！バンドブラザーズP」の開発関係者の皆様。
 - [Luma3DS](https://github.com/LumaTeam/Luma3DS)の開発と保守を行うLumaTeamと貢献者の皆様。

@@ -1,4 +1,4 @@
-# BBP Proxy Protocol Specification
+# BBP Online Relay Protocol Specification
 
 [English](protocol.md) | [日本語](protocol_ja.md)
 
@@ -75,6 +75,10 @@ Sessions bind to the client's verified source IP. `DATA` packets originating fro
 
 If session capacity is exhausted, a valid `CLIENT_RETRY` receives `SERVER_BUSY`. If per-IP pending (4) or session (30) limits are reached, `SOURCE_LIMIT` is returned. Both error responses consume pre-authentication rate budget; if exhausted, the server drops the packet silently. Unauthenticated paths never emit a response larger than the incoming request.
 
+Regular `DATA` datagrams are protected with ChaCha20-Poly1305 to prevent passive eavesdropping and detect tampering. The anti-replay window rejects duplicate datagrams. `ERROR` packets are not encrypted or authenticated. Because Noise NN does not perform server authentication, it does not prevent active adversary man-in-the-middle (MITM) attacks.
+
+Client-side cryptography is implemented in [Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online). The relay server relies on `cryptography==50.0.1`.
+
 ---
 
 ## Inner Layer: v3 Protocol
@@ -125,7 +129,31 @@ Payloads up to 1168 bytes (`MAX_FRAGMENT_BODY = 1200 - 32`) require only a singl
 | `0x0A` | `UDS_DATA` | `0x15` | `UNREGISTER` |
 | `0x0B` | `LEAVE` | | |
 
-`REGISTER`, `PROBE`, and `STATUS_QUERY` supply the public admission string `BBP_PROXY_ACCESS` in `token`. `REGISTER_ACK` responds with a unique non-zero 128-bit session token used in subsequent packets.
+`REGISTER`, `PROBE`, and `STATUS_QUERY` supply the public admission string `BBP_PROXY_ACCESS` in `token`.
+
+The `REGISTER` (`0x01`) body is 48 bytes formatted as `<16s16sQBBHI`:
+
+| Offset | Length | Field | Description |
+|---:|---:|---|---|
+| 0 | 16 | `client_id` | Client UUID |
+| 16 | 16 | `nonce` | Random connection nonce |
+| 32 | 8 | `title_id` | `0x00040000000A0B00` (BBP Title ID) |
+| 40 | 1 | `mode` | Matchmaking mode: `0=Channel`, `1=PIN` |
+| 41 | 1 | `reserved` | `0` |
+| 42 | 2 | `namespace` | Match namespace (`mode=0`: Channel 0..4; `mode=1`: PIN 1..9999) |
+| 44 | 4 | `reserved` | `0` |
+
+`REGISTER_ACK` responds with a unique non-zero 128-bit session token in the header and reflects the client's 16-byte `nonce` in the body. Subsequent packets authenticate using this session token.
+
+The `STATUS_QUERY` (`0x13`) carries an 8-byte nonce followed by 12 reserved zero bytes. The `STATUS_REPLY` (`0x14`) body is 20 bytes formatted as `<8sHH5s3x`:
+
+| Offset | Length | Field | Description |
+|---:|---:|---|---|
+| 0 | 8 | `nonce` | Reflected nonce from `STATUS_QUERY` |
+| 8 | 2 | `online` | Total connected clients count (`u16`) |
+| 10 | 2 | `in_game` | Clients currently in active rooms (`u16`) |
+| 12 | 5 | `recruiting` | Recruiting rooms for Channel 1–5 (`u8` each) |
+| 17 | 3 | `reserved` | `0` |
 
 `ERROR` bodies are 24 bytes formatted as `<IB3x16s` (`code:u32`, `request_type:u8`, 3 reserved bytes, and 16-byte request `context`). Error codes: `1=REGISTER_REQUIRED`, `2=SERVER_FULL`, `3=ROOM_LIMIT`, `4=ROOM_NOT_FOUND`, `5=ROOM_FULL`, `6=STALE_ROLE_EPOCH`, `7=INVALID_STATE`, `8=ID_CONFLICT`, `9=INVALID_NAMESPACE`.
 
@@ -138,13 +166,13 @@ The `UDS_DATA` body header is 32 bytes (`<16s H H B B H I I`) followed by the ga
 | 0 | 16 | `scope` | `room_id` for host; `membership_id` for guest |
 | 16 | 2 | `src_node` | Source node ID (1..16) |
 | 18 | 2 | `dst_node` | Destination node ID (1..16, or `0xFFFF` for broadcast) |
-| 20 | 1 | `channel` | UDS logical channel (non-zero) |
+| 20 | 1 | `channel` | UDS logical communication channel (e.g. 1; distinct from matchmaking Channel 1–5) |
 | 21 | 1 | `reserved` | `0` |
 | 22 | 2 | `payload_len` | Payload length (max `0x5C6`) |
 | 24 | 4 | `checksum` | 32-bit FNV-1a hash over game payload |
 | 28 | 4 | `source_generation` | Non-zero session generation number |
 
-`dst_node == 0xFFFF` requires `FLAG_BROADCAST`; individual destinations require `FLAG_UNICAST`. The relay translates `scope` based on each recipient's assigned role (`room_id` for host, `membership_id` for guests) while relaying the inner game payload verbatim.
+`dst_node == 0xFFFF` requires `FLAG_BROADCAST`; individual destinations require `FLAG_UNICAST`. The relay translates `scope` based on each recipient's assigned role (`room_id` for host, `membership_id` for guests) while relaying the inner game payload verbatim. The relay does not modify `src_node`, `dst_node`, `channel`, `source_generation`, or the payload bytes. `reserved` is set to 0, and `payload_len` and `checksum` are recomputed from the payload.
 
 ---
 

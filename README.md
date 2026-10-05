@@ -8,9 +8,9 @@
 A standalone relay server that enables retail copies of *Daigassou! Band Brothers P* to play local wireless multiplayer ("Play with nearby people") over the internet between Nintendo 3DS consoles running [Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online).
 
 ```text
-3DS A (BBP) ⇄ nwm::UDS ⇄ Luma3DS-BBP-Online ⇄ Encrypted UDP v4 ─┐
-                                                             ├─ bbp-relay
-3DS B (BBP) ⇄ nwm::UDS ⇄ Luma3DS-BBP-Online ⇄ Encrypted UDP v4 ─┘
+3DS A (BBP) ⇄ Local Wireless (UDS) ⇄ Luma3DS-BBP-Online ⇄ Encrypted UDP v4 ─┐
+                                                                       ├─ bbp-relay
+3DS B (BBP) ⇄ Local Wireless (UDS) ⇄ Luma3DS-BBP-Online ⇄ Encrypted UDP v4 ─┘
 ```
 
 Participating 3DS consoles connect to the same relay server. Luma3DS-BBP-Online passes the console's local UDS traffic over UDP, and `bbp-relay` in this repository decrypts the traffic and forwards the multiplayer packets to peer consoles. The relay server does not interpret or store gameplay contents, nor does it host or distribute sound fonts or music data. Download Play is not supported; all participating players require a retail copy of the game.
@@ -48,12 +48,13 @@ For detailed deployment options, admin dashboard usage, and backup/restore proce
 git clone https://github.com/suke0930/BBP-Online-Relay.git
 cd BBP-Online-Relay
 
-# Prepare configuration
+# Build image and generate admin token hash
+docker compose build
+docker run --rm -it bbp-online-relay:local bbp-relay --hash-admin-token
+
+# Prepare configuration (paste hash into BBP_RELAY_ADMIN_TOKEN_HASH in .env)
 umask 077
 cp .env.example .env
-
-# Generate admin token hash (paste into BBP_RELAY_ADMIN_TOKEN_HASH in .env)
-docker compose run --rm -it relay bbp-relay --hash-admin-token
 
 # Start the service
 docker compose up -d
@@ -112,7 +113,7 @@ This software is licensed under the MIT License. See [`LICENSE`](LICENSE) for de
 
 ## Special Thanks
 
-AI tools including GPT and DeepSeek were used in the development of this project.
+AI tools were used during the development of this project.
 
 - **[Nintendo](https://www.nintendo.com/)**: Nintendo and the developers of *Daigassou! Band Brothers P*.
 - **[Luma3DS](https://github.com/LumaTeam/Luma3DS)**: The Luma3DS developers and contributors for the custom firmware base.

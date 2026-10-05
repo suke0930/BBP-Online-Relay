@@ -16,7 +16,7 @@ python3 -m venv .venv
 python -m pip install .
 ```
 
-Generate a random token for admin Basic authentication. Store the displayed plain token securely in a password manager:
+Generate a random token for admin Basic authentication. Store the displayed plain token securely (e.g., in a password manager):
 
 ```sh
 python -c 'import secrets; print(secrets.token_urlsafe(32))'
@@ -25,7 +25,7 @@ bbp-relay --hash-admin-token
 
 The second command interactively prompts for the token and prints its salted SHA-256 hash. Input is hidden in standard terminals. Avoid piping input in non-terminal environments to prevent credentials from being echoed. Always store the salted hash in environment variables—never the plain token.
 
-Replace `BBP_RELAY_ADMIN_TOKEN_HASH` with the printed hash value. Run the server in the foreground (press Ctrl-C to stop):
+Replace `BBP_RELAY_ADMIN_TOKEN_HASH` with the printed hash value. Below is an example of running the server directly in the foreground (press Ctrl-C to stop). For permanent deployments, running under a service manager such as systemd or a container is recommended:
 
 ```sh
 export BBP_RELAY_ADMIN_USER=admin
@@ -43,7 +43,9 @@ The relay server receives UDP traffic from 3DS consoles on port `24873` (`--bind
 
 If the server is behind a NAT router, configure UDP port forwarding on port `24873` to the server's local IP, and ensure the port is open in your host firewall or cloud security groups. Binding to `0.0.0.0` is standard; the server interface does not require the public IPv4 address to be assigned locally. You can also specify `--public-listener <public-ip>:24873` to show your external address on the admin dashboard.
 
-The admin HTTP interface binds to `127.0.0.1:24874` by default. **Never expose the admin port directly to the internet.** Access it via an SSH tunnel:
+The admin HTTP interface binds to `127.0.0.1:24874` by default. **Never expose the unencrypted admin HTTP port directly to the internet.** Access it locally on the host machine, or use a secure channel (such as an SSH tunnel, VPN, or a TLS reverse proxy) when managing a remote server.
+
+For example, to access a remote host via SSH port forwarding:
 
 ```sh
 ssh -N -L 24874:127.0.0.1:24874 remote-user@relay.example
@@ -61,11 +63,11 @@ git pull
 python -m pip install .
 ```
 
-Active rooms and player sessions reside solely in memory and reset on restart. The ban list persists in the JSON file specified by `--ban-file`. Perform backups and restores using the server's system user.
+Active rooms and player sessions reside solely in memory and reset on restart. The ban list persists in the JSON file specified by `--ban-file` (defaults to `bbp-relay-bans.json` in Python, or `/data/bans.json` in Docker). To maintain file integrity, perform backups and restores while avoiding concurrent writes.
 
-### Backup and Restore (Python)
+### Backup and Restore Example (Python)
 
-Create a temporary backup file with restricted permissions and replace atomically:
+Below is an example of creating an atomic backup of `data/bans.json`:
 
 ```sh
 umask 077
@@ -88,7 +90,7 @@ cat data/bans-backup.json > data/bans-restore.tmp.json &&
   mv data/bans-restore.tmp.json data/bans.json
 ```
 
-Restart the server using your usual startup command.
+Restart the server using your usual startup method.
 
 ---
 
@@ -125,7 +127,7 @@ docker compose up -d
 docker compose logs -f relay
 ```
 
-Pressing Ctrl-C detaches from logs while the service keeps running. Use `docker compose stop relay` to stop. Connect to the admin dashboard via SSH tunnel.
+Pressing Ctrl-C detaches from logs while the service keeps running. Use `docker compose stop relay` to stop. Access the admin dashboard locally or through your preferred secure remote connection.
 
 To update:
 
@@ -136,7 +138,7 @@ docker compose up -d --build
 
 The ban list is stored inside the named volume `bbp-online-relay-data` at `/data/bans.json`.
 
-### Backup and Restore (Docker Compose)
+### Backup and Restore Example (Docker Compose)
 
 Backup the ban list to host storage:
 
@@ -215,7 +217,7 @@ docker compose exec -T relay bbp-relay-capture \
   --socket /tmp/bbp-relay-capture.sock --output - > private-capture.pcapng
 ```
 
-Captures may contain player names, PIN codes, and in-game packet data. Store capture files only in secure storage (`0600`) and never commit them to version control.
+If the capture tool reports `gaps` or the relay status indicates `dropped` packets, some datagrams may have been missed during recording. Captures may contain player names, PIN codes, and in-game packet data. Store capture files only in secure storage (`0600`) and never commit them to version control.
 
 ---
 

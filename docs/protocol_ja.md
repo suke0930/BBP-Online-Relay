@@ -1,4 +1,4 @@
-# BBP Proxy通信仕様
+# BBP Online Relay 通信仕様
 
 [English](protocol.md) | [日本語](protocol_ja.md)
 
@@ -117,7 +117,31 @@ v3はv4 `DATA`を復号した後の内容です。平文v3は受け付けませ�
 | `0x0A` | `UDS_DATA` | `0x15` | `UNREGISTER` |
 | `0x0B` | `LEAVE` | | |
 
-`REGISTER`、`PROBE`、`STATUS_QUERY`では、`token`に16-byte ASCIIの公開識別文字列`BBP_PROXY_ACCESS`を使います。`REGISTER_ACK`は新しい0以外の128-bit接続用トークンを返し、以後のパケットはこのトークンで照合します。公開識別文字列や送信元確認だけでは接続元を認証できません。
+`REGISTER`、`PROBE`、`STATUS_QUERY`では、`token`に16-byte ASCIIの公開識別文字列`BBP_PROXY_ACCESS`を使います。
+
+`REGISTER` (`0x01`) の本文は48バイトで、`struct`形式 `<16s16sQBBHI` です:
+
+| 位置 | 長さ | 項目 | 説明 |
+|---:|---:|---|---|
+| 0 | 16 | `client_id` | クライアント固有UUID |
+| 16 | 16 | `nonce` | ランダムな接続用ノンス |
+| 32 | 8 | `title_id` | `0x00040000000A0B00` (BBPタイトルID) |
+| 40 | 1 | `mode` | マッチメイキング方式: `0=Channel`, `1=PIN` |
+| 41 | 1 | `reserved` | `0` |
+| 42 | 2 | `namespace` | 参加対象 (`mode=0`時はChannel 0..4、`mode=1`時はPIN 1..9999) |
+| 44 | 4 | `reserved` | `0` |
+
+`REGISTER_ACK`はヘッダーに新しい0以外の128-bit接続用トークンを格納し、本文にクライアントの16バイト `nonce` をそのまま返します。以後のパケットはこのトークンで照合します。
+
+`STATUS_QUERY` (`0x13`) は8バイトのノンスと12バイトのゼロ予約領域で構成されます。`STATUS_REPLY` (`0x14`) の本文は20バイトで、`struct`形式 `<8sHH5s3x` です:
+
+| 位置 | 長さ | 項目 | 説明 |
+|---:|---:|---|---|
+| 0 | 8 | `nonce` | `STATUS_QUERY` から反射されたノンス |
+| 8 | 2 | `online` | 接続中クライアント総数 (`u16`) |
+| 10 | 2 | `in_game` | 演奏中（部屋所属）クライアント数 (`u16`) |
+| 12 | 5 | `recruiting` | Channel 1〜5 の募集中部屋数 (各 `u8`) |
+| 17 | 3 | `reserved` | `0` |
 
 `ERROR`の本文は24バイトです。`struct`形式`<IB3x16s`の順に`code:u32`、`request_type:u8`、`reserved` 3バイト、要求に関する`context` 16バイトを並べます。エラーコードは`1=REGISTER_REQUIRED`、`2=SERVER_FULL`、`3=ROOM_LIMIT`、`4=ROOM_NOT_FOUND`、`5=ROOM_FULL`、`6=STALE_ROLE_EPOCH`、`7=INVALID_STATE`、`8=ID_CONFLICT`、`9=INVALID_NAMESPACE`です。
 
@@ -130,7 +154,7 @@ v3はv4 `DATA`を復号した後の内容です。平文v3は受け付けませ�
 | 0 | 16 | `scope`。`host`は`room_id`、`guest`は`membership_id`。16バイト全体が0の値は禁止 |
 | 16 | 2 | `src_node`。1..16 |
 | 18 | 2 | `dst_node`。1..16。`0xFFFF`は全員宛て |
-| 20 | 1 | `channel`。0以外 |
+| 20 | 1 | `channel`。0以外（UDS論理通信チャネル番号。マッチメイキングChannel 1〜5とは異なります） |
 | 21 | 1 | `reserved`。0 |
 | 22 | 2 | `payload_len`。最大`0x5C6` |
 | 24 | 4 | `checksum`。ペイロードを対象にしたFNV-1a 32-bit値 |

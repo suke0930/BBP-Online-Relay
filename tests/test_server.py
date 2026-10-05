@@ -10,7 +10,6 @@ from bbp_relay import transport as v4
 from bbp_relay import relay as relay_core
 from bbp_relay import server as server_module
 from bbp_relay import admin
-from bbp_relay import capture as capture_module
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -168,109 +167,6 @@ def test_rtt_probe_is_encrypted_and_updates_admin_status():
     service.receive(client.wrap(response), endpoint, 27.025)
     assert service.app.admin_status(27.025)["clients"][0]["rtt_ms"] == 25
 
-def test_capture_observes_only_accepted_inner_datagrams_byte_exact():
-
-    endpoint = ("192.0.2.10", 40000)
-
-    class Capture:
-        def __init__(self):
-            self.events = []
-
-        def emit(self, direction, connection_id, peer, payload):
-            self.events.append((direction, connection_id, peer, payload))
-
-        def status(self):
-            return {"active": True, "sent": len(self.events), "dropped": 0}
-
-    capture = Capture()
-    client = v4.Client(private_key=bytes(range(1, 33)))
-    service = server_module.SecureRelay(
-        capture=capture,
-        transport=v4.Server(
-            cookie_key=b"K" * 32,
-            private_key_factory=lambda: bytes(range(33, 65)),
-            connection_id_factory=lambda: 1,
-            session_packet_burst=1,
-        ),
-    )
-    _handshake(v4, service, client, endpoint)
-    assert capture.events == []
-
-    register = v3.pack_fragments(v3.PKT_REGISTER, 0, v3.ADMISSION_MARKER,
-                                 _register_body())[0]
-    encrypted = client.wrap(register)
-    tampered = encrypted[:-1] + bytes([encrypted[-1] ^ 1])
-    assert service.receive(tampered, endpoint, 21.0) == []
-    assert capture.events == []
-
-    replies = service.receive(encrypted, endpoint, 21.0)
-    outbound_plaintext = []
-    for packet, _peer in replies:
-        _next, inner = client.receive(packet)
-        outbound_plaintext.append(inner)
-    assert capture.events[0] == (
-        capture_module.INBOUND, 1, endpoint, register)
-    assert [event[3] for event in capture.events[1:]] == outbound_plaintext
-    assert all(event[:3] == (capture_module.OUTBOUND, 1, endpoint)
-               for event in capture.events[1:])
-
-    count = len(capture.events)
-    assert service.receive(encrypted, endpoint, 21.0) == []
-    heartbeat = v3.pack_fragments(
-        v3.PKT_HEARTBEAT, 0, v3.ADMISSION_MARKER,
-        struct.pack("<16sII", bytes(16), 0, 0))[0]
-    assert service.receive(client.wrap(heartbeat), endpoint, 21.0) == []
-    assert len(capture.events) == count
-
-    status = service.transport_status(21.0)
-    assert status["capture"] == {
-        "active": True, "sent": len(capture.events), "dropped": 0}
-    encoded = json.dumps(status)
-    assert "capture.sock" not in encoded and "connection_id" not in encoded
-
-def test_capture_failure_does_not_change_relay_reply_or_session():
-
-    endpoint = ("192.0.2.10", 40000)
-
-    class BrokenCapture:
-        def emit(self, *_args):
-            raise OSError("capture unavailable")
-
-        def status(self):
-            raise OSError("capture unavailable")
-
-    client = v4.Client(private_key=bytes(range(1, 33)))
-    service = server_module.SecureRelay(
-        capture=BrokenCapture(),
-        transport=v4.Server(
-            cookie_key=b"K" * 32,
-            private_key_factory=lambda: bytes(range(33, 65)),
-            connection_id_factory=lambda: 1,
-        ),
-    )
-    _handshake(v4, service, client, endpoint)
-    register = v3.pack_fragments(v3.PKT_REGISTER, 0, v3.ADMISSION_MARKER,
-                                 _register_body())[0]
-    messages = _inner_messages(v3, client,
-                               service.receive(client.wrap(register), endpoint, 21.0))
-    assert len(messages) == 1 and messages[0].packet_type == v3.PKT_REGISTER_ACK
-    assert service.transport.sessions[1].active
-    token = messages[0].token
-    heartbeat = v3.pack_fragments(
-        v3.PKT_HEARTBEAT, 0, token,
-        struct.pack("<16sII", bytes(16), 0, 0))[0]
-    service.receive(client.wrap(heartbeat), endpoint, 21.5)
-    room = b"R" * 16
-    replies = []
-    for create in v3.pack_fragments(
-            v3.PKT_ROOM_CREATE, 0, token, _room_create(1, room)):
-        replies.extend(service.receive(client.wrap(create), endpoint, 22.0))
-    messages = _inner_messages(v3, client, replies)
-    assert any(message.packet_type == v3.PKT_ROOM_CREATED for message in messages)
-    assert room in service.app.rooms
-    assert service.transport_status(21.0)["capture"] == {
-        "active": False, "sent": 0, "dropped": 0}
-
 def test_main_survives_iteration_error_and_preserves_sweep_receive_order(monkeypatch):
     events = []
     received_times = []
@@ -331,9 +227,8 @@ def test_main_survives_iteration_error_and_preserves_sweep_receive_order(monkeyp
 
     args = SimpleNamespace(
         bind="127.0.0.1:24873", admin_bind="127.0.0.1:24874",
-        public_listener=None, capture_socket=None,
         dashboard=str(ROOT / "bbp_relay" / "dashboard.html"),
-        ban_file="unused-bans.json", country_db=None, hash_admin_token=False)
+        ban_file="unused-bans.json", hash_admin_token=False)
     monkeypatch.setattr(server_module.argparse.ArgumentParser, "parse_args",
                         lambda _self: args)
     monkeypatch.setattr(server_module.socket, "socket", lambda *_a, **_k: FakeSocket())
@@ -341,11 +236,9 @@ def test_main_survives_iteration_error_and_preserves_sweep_receive_order(monkeyp
                         iter((10.0, 11.0, 11.25, 12.0)).__next__)
     monkeypatch.setattr(server_module.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(admin, "load_bans", lambda _path: [])
-    monkeypatch.setattr(admin, "load_country_lookup", lambda _path: None)
     monkeypatch.setattr(admin, "create_admin_server", lambda *_a, **_k: FakeAdmin())
     monkeypatch.setattr(admin, "drain_admin_commands", lambda *_a, **_k: [])
-    monkeypatch.setattr(relay_core, "Relay", lambda **_kwargs: SimpleNamespace(listener=None))
-    monkeypatch.setattr(capture_module, "CaptureMirror", lambda *_a, **_k: object())
+    monkeypatch.setattr(relay_core, "Relay", lambda **_kwargs: SimpleNamespace())
     monkeypatch.setattr(server_module, "SecureRelay", FakeService)
     monkeypatch.setenv("BBP_RELAY_ADMIN_TOKEN_HASH", "sha256:" + "00" * 16 + ":" + "00" * 32)
 

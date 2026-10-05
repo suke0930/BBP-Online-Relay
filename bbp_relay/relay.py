@@ -70,7 +70,7 @@ class Relay:
     """Small single-threaded state owner; socket I/O stays in main()."""
 
     def __init__(self, token_factory=None, challenge_factory=None,
-                 preauth_rate=1024, preauth_burst=4096, bans=(), country_lookup=None):
+                 preauth_rate=1024, preauth_burst=4096, bans=()):
         if preauth_rate <= 0 or preauth_burst < HEADER_SIZE + 24:
             raise ValueError("preauth rate must be positive and burst >= 56 bytes")
         self.token_factory = token_factory or (lambda: secrets.token_bytes(16))
@@ -91,21 +91,6 @@ class Relay:
         self.pin_attempts = {}
         self.pin_rate_limited = 0
         self.bans = list(bans)
-        self.country_lookup = country_lookup
-        self.country_cache = {}
-
-    def _country(self, address):
-        if not ipaddress.ip_address(address).is_global or self.country_lookup is None:
-            return None
-        if address not in self.country_cache:
-            try:
-                code = self.country_lookup(address)
-                code = code.upper() if isinstance(code, str) else None
-                self.country_cache[address] = (code if code is not None and len(code) == 2 and
-                                               code.isascii() and code.isalpha() else None)
-            except Exception:
-                self.country_cache[address] = None
-        return self.country_cache[address]
 
     def _preauth_take(self, body_length, now):
         if self.preauth_updated is not None:
@@ -306,7 +291,6 @@ class Relay:
                 "phase": self._room_phase(room) if room is not None else "Idle",
                 "rtt_ms": (client["rtt_ms"] if client["rtt_at"] is not None and
                            now - client["rtt_at"] <= RTT_STALE_AFTER else None),
-                "country": client["country"],
                 "room_id": ((client["scope"] if role == "host" else client["room_id"]).hex()
                             if role in ("host", "guest") else None),
                 "last_seen_ago": max(0, now - client["last_seen"]),
@@ -536,7 +520,6 @@ class Relay:
                   "match": pending["match"],
                   "last_seen": now, "epoch": 0, "state": "idle", "role": None,
                   "rtt_ms": None, "rtt_at": None, "rtt_next": now + RTT_PROBE_INTERVAL,
-                  "country": self._country(endpoint[0]),
                   "scope": bytes(16), "roster_ack": 0,
                   "map_retry_attempt": 0, "map_next_send": 0.0}
         self.clients[token] = client
@@ -605,14 +588,11 @@ class Relay:
         if (client is None or pending is None or pending["endpoint"] != endpoint or
                 now - pending["created"] > 5.0 or body != pending["challenge"]):
             return []
-        old_address = client["endpoint"][0]
         client["endpoint"] = endpoint
         client["last_seen"] = now
         self.challenges.pop(token, None)
         self.rtt_probes.pop(token, None)
         client.update(rtt_ms=None, rtt_at=None, rtt_next=now + RTT_PROBE_INTERVAL)
-        if endpoint[0] != old_address:
-            client["country"] = self._country(endpoint[0])
         return [self._room_list_reply(client)] if client.get("role") is None else []
 
     def _handle_room_create(self, client, body):

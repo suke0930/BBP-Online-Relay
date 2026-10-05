@@ -6,8 +6,6 @@ Communication consists of two distinct layers: an outer encrypted v4 transport p
 
 Reference implementations are in [`bbp_relay/transport.py`](../bbp_relay/transport.py) (v4 transport) and [`bbp_relay/protocol.py`](../bbp_relay/protocol.py) (v3 protocol).
 
----
-
 ## Outer Layer: v4 Encrypted Transport
 
 The v4 layer establishes session state using the Noise NN handshake pattern and encrypts all subsequent datagrams with ChaCha20-Poly1305. All inner v3 datagrams—including registration, regular multiplayer data, probe requests, and status queries—must be wrapped in v4. Plaintext v3 packets are silently dropped.
@@ -76,10 +74,6 @@ Sessions bind to the client's verified source IP. `DATA` packets originating fro
 If session capacity is exhausted, a valid `CLIENT_RETRY` receives `SERVER_BUSY`. If per-IP pending (4) or session (30) limits are reached, `SOURCE_LIMIT` is returned. Both error responses consume pre-authentication rate budget; if exhausted, the server drops the packet silently. Unauthenticated paths never emit a response larger than the incoming request.
 
 Regular `DATA` datagrams are protected with ChaCha20-Poly1305 to prevent passive eavesdropping and detect tampering. The anti-replay window rejects duplicate datagrams. `ERROR` packets are not encrypted or authenticated. Because Noise NN does not perform server authentication, it does not prevent active adversary man-in-the-middle (MITM) attacks.
-
-Client-side cryptography is implemented in [Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online). The relay server relies on `cryptography==50.0.1`.
-
----
 
 ## Inner Layer: v3 Protocol
 
@@ -173,12 +167,3 @@ The `UDS_DATA` body header is 32 bytes (`<16s H H B B H I I`) followed by the ga
 | 28 | 4 | `source_generation` | Non-zero session generation number |
 
 `dst_node == 0xFFFF` requires `FLAG_BROADCAST`; individual destinations require `FLAG_UNICAST`. The relay translates `scope` based on each recipient's assigned role (`room_id` for host, `membership_id` for guests) while relaying the inner game payload verbatim. The relay does not modify `src_node`, `dst_node`, `channel`, `source_generation`, or the payload bytes. `reserved` is set to 0, and `payload_len` and `checksum` are recomputed from the payload.
-
----
-
-## Related Documentation
-
-- Outer transport implementation: [`bbp_relay/transport.py`](../bbp_relay/transport.py)
-- Inner protocol implementation: [`bbp_relay/protocol.py`](../bbp_relay/protocol.py)
-- Operation Guide: [`usage.md`](usage.md)
-- README: [`README.md`](../README.md)

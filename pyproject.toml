@@ -5,14 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bbp-relay"
 version = "0.0.0"
-description = "BBP Proxy v4 online relay: encrypted UDP relay core, UDP edge, and capture tooling."
+description = "BBP Online relay server."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "cryptography==50.0.1",
-    "maxminddb==3.1.1",
 ]
 
 [project.optional-dependencies]
@@ -22,8 +21,6 @@ dev = [
 ]
 
 [project.scripts]
-bbp-relay-edge = "bbp_relay.edge:main"
-bbp-relay-capture = "bbp_relay.capture:main"
 bbp-relay = "bbp_relay.server:main"
 
 [tool.setuptools]

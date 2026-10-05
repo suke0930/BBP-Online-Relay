@@ -12,16 +12,14 @@ from pathlib import Path
 
 from . import admin as admin_module
 from . import protocol
-from . import capture as capture_module
 from . import transport as transport_module
 from . import relay as relay_core
 
 
 class SecureRelay:
-    def __init__(self, app=None, transport=None, capture=None):
+    def __init__(self, app=None, transport=None):
         self.app = app or relay_core.Relay()
         self.transport = transport or transport_module.Server()
-        self.capture = capture if capture is not None else capture_module.CaptureMirror()
         self.reassembler = protocol.Reassembler()
         self.connection_by_endpoint = {}
         self.fragment_id = 1
@@ -46,20 +44,7 @@ class SecureRelay:
                                 if item.active),
             "pending_count": len(self.transport.pending),
             "session_limit": transport_module.MAX_SESSIONS,
-            "capture": self._capture_status(),
         }
-
-    def _capture_status(self):
-        try:
-            return self.capture.status()
-        except Exception:
-            return {"active": False, "sent": 0, "dropped": 0}
-
-    def _capture(self, direction, connection_id, endpoint, inner):
-        try:
-            self.capture.emit(direction, connection_id, endpoint, inner)
-        except Exception:
-            pass
 
     def _associate(self, connection_id, endpoint):
         for old_endpoint, old_id in list(self.connection_by_endpoint.items()):
@@ -90,7 +75,6 @@ class SecureRelay:
                     packet, endpoint = self.transport.wrap(connection_id, inner)
                 except (OverflowError, ValueError):
                     break
-                self._capture(capture_module.OUTBOUND, connection_id, endpoint, inner)
                 packets.append((packet, endpoint))
             if len(inner_packets) > 1:
                 self.fragment_id = 1 if self.fragment_id == protocol.MAX_U32 else self.fragment_id + 1
@@ -105,7 +89,6 @@ class SecureRelay:
             return [(response, endpoint)]
         if inner is None:
             return []
-        self._capture(capture_module.INBOUND, connection_id, endpoint, inner)
         try:
             message = self.reassembler.push(
                 inner, endpoint, now=now, admit=self.app.fragment_admitted)
@@ -152,11 +135,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bind", default="0.0.0.0:24873")
     parser.add_argument("--admin-bind", default="127.0.0.1:24874")
-    parser.add_argument("--public-listener")
-    parser.add_argument("--capture-socket")
     parser.add_argument("--dashboard", default=str(Path(__file__).with_name("dashboard.html")))
     parser.add_argument("--ban-file", default="bbp-relay-bans.json")
-    parser.add_argument("--country-db")
     parser.add_argument("--hash-admin-token", action="store_true")
     args = parser.parse_args()
     if args.hash_admin_token:
@@ -168,11 +148,7 @@ def main():
     if admin_token_hash is None:
         raise ValueError("BBP_RELAY_ADMIN_TOKEN_HASH is required")
     bans = admin_module.load_bans(args.ban_file)
-    app = relay_core.Relay(**settings, bans=bans,
-                         country_lookup=admin_module.load_country_lookup(args.country_db))
-    app.listener = args.public_listener or args.bind
-    service = SecureRelay(
-        app=app, capture=capture_module.CaptureMirror(args.capture_socket))
+    service = SecureRelay(app=relay_core.Relay(**settings, bans=bans))
     host, port = args.bind.rsplit(":", 1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((host, int(port)))

@@ -1,4 +1,4 @@
-"""Ban persistence, admin authentication/HTTP, and country lookup."""
+"""Ban persistence and admin authentication/HTTP."""
 
 import base64
 import concurrent.futures
@@ -94,22 +94,6 @@ def save_bans(path, bans):
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
-def load_country_lookup(path):
-    if not path:
-        return None
-    try:
-        import maxminddb
-        reader = maxminddb.open_database(path)
-    except (ImportError, OSError, ValueError) as error:
-        print(f"country database unavailable: {error}", file=sys.stderr)
-        return None
-
-    def lookup(address):
-        record = reader.get(address) or {}
-        return record.get("country", {}).get("iso_code")
-
-    return lookup
-
 def _admin_hash_parts(encoded):
     try:
         algorithm, raw_salt, raw_digest = encoded.split(":")
@@ -142,7 +126,6 @@ def dispatch_admin(relay, ban_path, action, payload, now):
     try:
         if action == "status":
             body = relay.admin_status(now)
-            body["listener"] = getattr(relay, "listener", None)
             transport_status = getattr(relay, "transport_status", None)
             body["transport"] = (transport_status(now) if transport_status is not None
                                  else {"name": "v3"})

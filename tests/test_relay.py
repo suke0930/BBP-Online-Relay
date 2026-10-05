@@ -428,46 +428,7 @@ def test_rtt_probe_timeout_does_not_change_client_or_room_state():
     assert token in relay.clients and room in relay.rooms
     assert relay.clients[token]["last_seen"] == 1.0
 
-def test_country_lookup_is_cached_and_refreshes_only_after_verified_ip_change():
-    calls = []
 
-    def lookup(address):
-        calls.append(address)
-        return {"8.8.8.8": "US", "1.1.1.1": "AU"}[address]
-
-    challenges = iter((b"P" * 16, b"Q" * 16))
-    relay = relay_core.Relay(country_lookup=lookup,
-                     challenge_factory=lambda: next(challenges))
-    first = _start_client(v3, relay, ("8.8.8.8", 4000), 1)
-    _start_client(v3, relay, ("8.8.8.8", 4001), 3)
-    _start_client(v3, relay, ("192.0.2.1", 4002), 5)
-    assert calls == ["8.8.8.8"]
-    countries = {client["endpoint"]["port"]: client["country"]
-                 for client in relay.admin_status(1.0)["clients"]}
-    assert countries == {4000: "US", 4001: "US", 4002: None}
-
-    new_endpoint = ("1.1.1.1", 5000)
-    challenge = relay.handle(v3.PKT_HEARTBEAT, 0, first,
-                             _heartbeat(), new_endpoint, 2.0)
-    assert calls == ["8.8.8.8"]
-    relay.handle(v3.PKT_PATH_RESPONSE, 0, first,
-                 challenge[0].body, new_endpoint, 2.1)
-    assert calls == ["8.8.8.8", "1.1.1.1"]
-    first_status = next(client for client in relay.admin_status(2.1)["clients"]
-                        if client["endpoint"]["port"] == 5000)
-    assert first_status["country"] == "AU"
-
-def test_country_lookup_failure_is_display_only():
-
-    def broken(_address):
-        raise ValueError("broken database")
-
-    relay = relay_core.Relay(country_lookup=broken)
-    endpoint = ("8.8.8.8", 4000)
-    token = _start_client(v3, relay, endpoint, 1)
-    assert relay.admin_status(1.0)["clients"][0]["country"] is None
-    assert relay.handle(v3.PKT_HEARTBEAT, 0, token,
-                        _heartbeat(), endpoint, 1.1)
 
 def test_rebind_challenge_does_not_require_new_endpoint_to_know_role_scope():
     relay = relay_core.Relay(token_factory=lambda: b"T" * 16,

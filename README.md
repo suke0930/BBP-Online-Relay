@@ -13,9 +13,7 @@ A standalone relay server that enables retail copies of *Daigassou! Band Brother
 3DS B (BBP) ⇄ nwm::UDS ⇄ Luma3DS-BBP-Online ⇄ Encrypted UDP v4 ─┘
 ```
 
-Participating 3DS consoles connect to the same relay server. Luma3DS-BBP-Online passes the console's local UDS traffic over UDP, and `bbp-relay` in this repository decrypts the traffic and forwards the multiplayer packets to peer consoles. The relay server does not interpret or store gameplay contents, nor does it host or distribute sound fonts or music data.
-
-This project is intended strictly for local wireless multiplayer of retail copies of BBP. It does not revive official Nintendo Network services, nor does it support Download Play, Azahar, or automated bots.
+Participating 3DS consoles connect to the same relay server. Luma3DS-BBP-Online passes the console's local UDS traffic over UDP, and `bbp-relay` in this repository decrypts the traffic and forwards the multiplayer packets to peer consoles. The relay server does not interpret or store gameplay contents, nor does it host or distribute sound fonts or music data. Download Play is not supported; all participating players require a retail copy of the game.
 
 ---
 

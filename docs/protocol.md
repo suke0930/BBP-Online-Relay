@@ -1,163 +1,145 @@
-# BBP Proxy wireプロトコル
+# BBP Proxy通信仕様
 
-現行wireは二層構造である。内側は既存のbyte-exactなv3 datagramで、そのままv4暗号transportへ
-格納する。正本はv4が[`bbp_relay/transport.py`](../bbp_relay/transport.py)、v3が
-[`bbp_relay/protocol.py`](../bbp_relay/protocol.py)とする。数値はすべてlittle-endianである。
+通信は外側のv4暗号化パケットと、その中に格納するv3データグラムの二層です。以下に示すヘッダーと`struct`内の整数値はリトルエンディアンです。この規則はゲーム由来の不透明なペイロードには適用しません。実装コードはv4が[`bbp_relay/transport.py`](../bbp_relay/transport.py)、v3が[`bbp_relay/protocol.py`](../bbp_relay/protocol.py)です。
 
-## v4暗号transport
+## v4暗号化通信
 
-v4は、既存のbyte-exactなv3 datagramをNoise NNで確立したChaCha20-Poly1305 sessionへ格納する。
-REGISTER、通常data、PROBE、STATUSを含む全v3 packetを暗号化し、平文v3は受理しない。
+v4はNoise NNで確立した接続状態を使い、ChaCha20-Poly1305で保護します。`REGISTER`、通常のデータ転送、`PROBE`、`STATUS`を含むすべてのv3データグラムを暗号化し、平文v3は受け付けません。
 
-### 共通headerとpacket
+### 共通ヘッダーとパケット種別
 
-全packetは次の8-byte headerで始まる。
+全パケットの先頭に8バイトの共通ヘッダーを置きます。
 
-| offset | size | field |
+| 位置 | 長さ | 項目 |
 |---:|---:|---|
-| 0 | 4 | magic `0x50534455` (`UDSP`) |
-| 4 | 2 | version `4` |
-| 6 | 1 | type |
-| 7 | 1 | reserved `0` |
+| 0 | 4 | `magic` `0x50534455` (`UDSP`) |
+| 4 | 2 | `version` `4` |
+| 6 | 1 | `type` |
+| 7 | 1 | `reserved` `0` |
 
-| type | packet | 共通header後の内容 | 全長 |
+次の長さには共通ヘッダーを含みます。
+
+| `type` | パケット名 | 共通ヘッダーの後に続く内容 | 全長 |
 |---:|---|---|---:|
-| 1 | CLIENT_HELLO | client ephemeral X25519 public key (32) | 40 |
-| 2 | COOKIE | 10秒time bucket (8), cookie (16) | 32 |
-| 3 | CLIENT_RETRY | client public key (32), bucket (8), cookie (16) | 64 |
-| 4 | SERVER_HELLO | server ephemeral public key (32), encrypted connection ID (24) | 64 |
-| 5 | DATA | connection ID (8), packet number (8), ciphertext (1..1200), tag (16) | 41..1240 |
-| 6 | ERROR | error code (`u32`): `1=SERVER_BUSY`, `2=SOURCE_LIMIT` | 12 |
+| 1 | `CLIENT_HELLO` | クライアントの一時X25519公開鍵 (32バイト) | 40バイト |
+| 2 | `COOKIE` | 10秒の時間区間 (8バイト)、`cookie` (16バイト) | 32バイト |
+| 3 | `CLIENT_RETRY` | クライアント公開鍵 (32バイト)、時間区間 (8バイト)、`cookie` (16バイト) | 64バイト |
+| 4 | `SERVER_HELLO` | サーバーの一時X25519公開鍵 (32バイト)、暗号化した`connection_id` (24バイト) | 64バイト |
+| 5 | `DATA` | `connection_id` (8バイト)、`packet_number` (8バイト)、暗号文 (1..1200バイト)、認証タグ (16バイト) | 41..1240バイト |
+| 6 | `ERROR` | エラーコード (`u32`): `1=SERVER_BUSY`、`2=SOURCE_LIMIT` | 12バイト |
 
-内側v3 datagramは最大1200 bytes、外側UDP datagramは最大1240 bytesとする。未知type、不正長、
-不正reserved、version違い、平文v3は応答せず破棄する。
+内側のv3データグラムは最大1200バイト、外側のUDPデータグラムは最大1240バイトです。未知の`type`、不正な長さや`reserved`、異なる`version`、平文v3は応答せず破棄します。
 
-### cookie
+### クッキーを使った接続確立
 
-cookieはserverだけが保持する起動時random secretをkeyとしたHMAC-BLAKE2bの先頭16 bytesである。
-入力は`source IP || source UDP port || client public key || 10秒bucket`。現在または直前bucketだけを
-受理する。CLIENT_HELLOではstateやX25519演算を作らず、有効なCLIENT_RETRYの後だけpending sessionを作る。
-同じendpointとclient public keyによるpending handshake再送は、上限判定より先にcached SERVER_HELLOを返す。
+クッキー値は起動時に生成する32バイトのサーバー秘密値を鍵にしたHMAC-BLAKE2bの先頭16バイトです。計算には、送信元IPアドレスのバイナリ表現、送信元UDPポートの2バイトlittle-endian表現、クライアント公開鍵の32バイト、10秒ごとの区間番号の8バイトlittle-endian表現をこの順に連結して使います。現在と直前の区間番号を受け付けます。
 
-### Noise NN
+`CLIENT_HELLO`を受けても接続状態は作らず、X25519演算も行いません。有効な`CLIENT_RETRY`を受け取ってからハンドシェイク待ちの接続状態を作ります。同じ送信元IP・UDPポートとクライアント公開鍵から再送された場合は、上限判定より先に保存済みの`SERVER_HELLO`を返します。
 
-handshake名は`Noise_NN_25519_ChaChaPoly_BLAKE2b`。patternは次のとおり。
+ハンドシェイク名は`Noise_NN_25519_ChaChaPoly_BLAKE2b`です。メッセージ順は次のとおりです。
 
 ```text
 -> e
 <- e, ee, encrypted(connection_id)
 ```
 
-両側のephemeral private keyはhandshakeごとに生成する。Noise handshake payloadは非zero 64-bit
-connection IDである。Split後、client→serverとserver→clientに別keyを使う。DATAのnonceは
-`00000000 || packet_number_le64`、AADは暗号化されない24-byte DATA headerとする。方向ごとのpacket
-numberは0から単調増加し、64-packet sliding windowで重複と古すぎるpacketを破棄する。送信元IPは
-handshake時のIPへ固定し、tag検証に成功した同一IP内のUDP port変更だけを反映する。tag検証に成功する
-までendpoint更新やapplication処理を行わない。
+両側は接続確立ごとに一時秘密鍵を生成します。`connection_id`には0以外の64-bit値を使います。鍵の分割後はクライアントからサーバー、サーバーからクライアントの方向ごとに異なる鍵を使います。
 
-### resource境界
+`DATA`の24バイトのヘッダーは暗号化されず、認証付き暗号のAADに使います。`nonce`は`00000000 || packet_number_le64`です。`packet_number`は方向ごとに0から増加します。64パケット分の再送拒否窓で重複パケットと窓より古いパケットを拒否します。
 
-- pending handshake: 全体64、送信元IPごと4、5秒で失効
-- secure session: 全体64、applicationで有効packetを受理してから無通信20秒で失効
-- 送信元IP単位: pendingを含めて30 session
-- pre-auth応答: 全体1024 B/s（burst 4096）、IPごと256 B/s（burst 1024）
-- session受信: 256 packet/s（burst 512）、256 KiB/s（burst 512 KiB）
-- pre-auth送信元bucket: 最大256件
+接続状態は接続確立時の送信元IPに結び付きます。異なるIPから届いた`DATA`は破棄します。同じIPから届いたパケットは認証タグを検証し、成功した場合だけ新しいUDPポートを接続先情報へ反映します。
 
-cookie検証済みの新規CLIENT_RETRYが全体pending/session上限へ達した場合は`SERVER_BUSY`、送信元IPの
-pending 4またはpendingを含むsession 30へ達した場合は`SOURCE_LIMIT`を返す。ERRORもpre-auth送信budgetを消費し、
-budget不足なら無応答にする。不正cookie、不正形式、未知type、ban対象、rate limit超過は従来どおり
-無応答である。COOKIEは要求40 bytesに対して32 bytes、SERVER_HELLOは要求64 bytesに対して64 bytes、
-ERRORは要求64 bytesに対して12 bytesなので、未認証経路で入力を超える増幅を行わない。
+### 上限と期限
 
-ERRORは利用者向け診断に限る。cookie検証後にserverが生成するが、ERROR自体は暗号化・認証されず、
-Noise NNもserver認証を提供しないため、認証済みserverからの確定応答として扱ってはならない。
+| 対象 | 上限・期限 |
+|---|---:|
+| 接続管理表 `transport.sessions` | ハンドシェイク待ちを含め全体64件 |
+| ハンドシェイク待ち | 全体64件（上の接続管理表に含む）、送信元IPごとに4件、5秒で失効 |
+| 確立済み接続の無通信時間 | 有効なアプリケーションデータグラムを受理してから20秒 |
+| 送信元IPごとの接続状態 | ハンドシェイク待ちを含め30件 |
+| 認証前の応答量 | 全体1024バイト/秒、バースト4096バイト。IPごとに256バイト/秒、バースト1024バイト |
+| 接続ごとの受信量 | 256パケット/秒、バースト512パケット。外側のUDPデータグラムで256 KiB/秒、バースト512 KiB |
+| 認証前の送信元IP記録 | 最大256件 |
 
-3DS側暗号実装はcompanion（[Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online)）側の
-依存であり、本repoには同梱しない。Relay側はcontainer内の`cryptography==50.0.1`を使う。
+クッキーを検証した`CLIENT_RETRY`でも、接続管理表が64件に達していれば`SERVER_BUSY`を返します。送信元IPごとのハンドシェイク待ちが4件、または接続状態が30件に達していれば`SOURCE_LIMIT`を返します。どちらのエラー応答も認証前の送信量制限を使い、制限を超える場合は応答しません。不正なクッキー・形式・種別、接続禁止対象、送信量制限超過にも応答しません。40バイトの`CLIENT_HELLO`には32バイトの`COOKIE`、64バイトの`CLIENT_RETRY`には64バイトの`SERVER_HELLO`または12バイトの`ERROR`を返します。未認証経路で要求より大きい応答は送りません。
 
-### security境界
+通常の`DATA`はChaCha20-Poly1305で受動的な盗み見を防ぎ、改ざんを検出します。再送拒否窓は重複データグラムを拒否します。`ERROR`は暗号化・認証されません。Noise NNはサーバー認証を行わないため、能動的中間者攻撃は防げません。
 
-v4が提供するのは、ERRORを除くv3 payload（Channel/PINを含む）のpassive盗聴への機密性、通信中の
-改ざん検出、replay拒否、無差別probeとstate／応答増幅への有界化である。NNにはserver認証がないため、
-能動的MITM、偽Relay、DNS・設定の改ざんは防がない。account、beta参加者、本体、`client.id`の真正性も
-検証しない。これらが必要になった時点で、server公開鍵のpinningまたは認証済みNoise patternを別version
-として導入する。
+3DS側の暗号実装は[Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online)にあります。本リポジトリには含めません。Relayは`cryptography==50.0.1`を使います。
 
-## v3 inner protocol
+## v3内側プロトコル
 
-v3はv4 DATAのplaintext部分として届く。平文v3は受理しない。32-byte固定headerで始まり、
-`MAX_DATAGRAM=1200`、`MAX_LOGICAL_BODY=1510`、`MAX_FRAGMENTS=2`、`MAX_REASSEMBLIES=8`、
-`MAX_TOTAL_REASSEMBLIES=512`、`REASSEMBLY_TIMEOUT=1.0s`、`CONNECTION_TIMEOUT=20.0s`を境界とする。
+v3はv4 `DATA`を復号した後の内容です。平文v3は受け付けません。32バイト固定ヘッダーを使います。
 
-### 32-byte envelope
+| 定数 | 値 |
+|---|---:|
+| `MAX_DATAGRAM` | 1200バイト |
+| `MAX_LOGICAL_BODY` | 1510バイト |
+| `MAX_FRAGMENTS` | 2 |
+| `MAX_REASSEMBLIES` | 送信元IP・UDPポートと`token`の組ごとに8 |
+| `MAX_TOTAL_REASSEMBLIES` | 512 |
+| `REASSEMBLY_TIMEOUT` | 1.0秒 |
+| `CONNECTION_TIMEOUT` | 20.0秒 |
 
-`protocol.HEADER`は`<I H B B 16s I B B H`。
+### 32バイトヘッダー
 
-| offset | size | field |
+`protocol.HEADER`のstruct形式は`<I H B B 16s I B B H`です。
+
+| 位置 | 長さ | 項目 |
 |---:|---:|---|
-| 0 | 4 | magic `0x50534455` (`UDSP`) |
-| 4 | 2 | version `3` |
-| 6 | 1 | type |
-| 7 | 1 | flags（`0x01=UNICAST`, `0x02=BROADCAST`） |
-| 8 | 16 | token |
-| 24 | 4 | fragment ID |
-| 28 | 1 | fragment index |
-| 29 | 1 | fragment count |
-| 30 | 2 | logical body length |
+| 0 | 4 | `magic` `0x50534455` (`UDSP`) |
+| 4 | 2 | `version` `3` |
+| 6 | 1 | `type` |
+| 7 | 1 | `flags`: `0x01=UNICAST`、`0x02=BROADCAST` |
+| 8 | 16 | `token` |
+| 24 | 4 | `fragment_id` |
+| 28 | 1 | `fragment_index` |
+| 29 | 1 | `fragment_count` |
+| 30 | 2 | `logical_body_length` |
 
-body長が`MAX_FRAGMENT_BODY`（1200-32=1168）以下なら単一fragment（count 1、fragment ID 0）。
-それを超える場合だけcount 2となり、`logical_body_length`は結合後body長を示す。
+本文が`MAX_FRAGMENT_BODY`（1200 - 32 = 1168バイト）以下なら、分割片は1つで、`fragment_count`は1、`fragment_id`は0です。それを超える本文は2つに分割し、`fragment_id`には0以外を使います。2つに分ける場合、先頭の分割片は1168バイト、2つ目は残りの長さです。`logical_body_length`は結合後の本文長です。
 
-### type
+### パケット種別
 
-| type | 名称 | type | 名称 |
+| `type` | 名称 | `type` | 名称 |
 |---:|---|---:|---|
-| `0x01` | REGISTER | `0x0C` | DISCONNECT |
-| `0x02` | REGISTER_ACK | `0x0D` | ERROR |
-| `0x03` | HEARTBEAT | `0x0E` | RETIRE_ACK |
-| `0x04` | ROOM_CREATE | `0x0F` | PATH_CHALLENGE |
-| `0x05` | ROOM_CREATED | `0x10` | PATH_RESPONSE |
-| `0x06` | ROOM_LIST | `0x11` | PROBE |
-| `0x07` | ROOM_CLOSE | `0x12` | PROBE_ACK |
-| `0x08` | JOIN | `0x13` | STATUS_QUERY |
-| `0x09` | PEER_MAP | `0x14` | STATUS_REPLY |
-| `0x0A` | UDS_DATA | `0x15` | UNREGISTER |
-| `0x0B` | LEAVE | | |
+| `0x01` | `REGISTER` | `0x0C` | `DISCONNECT` |
+| `0x02` | `REGISTER_ACK` | `0x0D` | `ERROR` |
+| `0x03` | `HEARTBEAT` | `0x0E` | `RETIRE_ACK` |
+| `0x04` | `ROOM_CREATE` | `0x0F` | `PATH_CHALLENGE` |
+| `0x05` | `ROOM_CREATED` | `0x10` | `PATH_RESPONSE` |
+| `0x06` | `ROOM_LIST` | `0x11` | `PROBE` |
+| `0x07` | `ROOM_CLOSE` | `0x12` | `PROBE_ACK` |
+| `0x08` | `JOIN` | `0x13` | `STATUS_QUERY` |
+| `0x09` | `PEER_MAP` | `0x14` | `STATUS_REPLY` |
+| `0x0A` | `UDS_DATA` | `0x15` | `UNREGISTER` |
+| `0x0B` | `LEAVE` | | |
 
-REGISTER、PROBE、STATUS_QUERYのtokenは16-byte ASCIIの公開marker `BBP_PROXY_ACCESS`である。
-REGISTER_ACKは新しい非zero 128-bit session tokenを返し、以降のsession packetはそのtokenで
-照合する。marker一致や送信元検証だけの応答を認証済み接続とは呼ばない。
+`REGISTER`、`PROBE`、`STATUS_QUERY`では、`token`に16-byte ASCIIの公開識別文字列`BBP_PROXY_ACCESS`を使います。`REGISTER_ACK`は新しい0以外の128-bit接続用トークンを返し、以後のパケットはこのトークンで照合します。公開識別文字列や送信元確認だけでは接続元を認証できません。
 
-`ERROR` bodyは24 bytesで、`code:u32`、`request_type:u8`、reserved 3 bytes、request context 16 bytesの
-順に並ぶ（`<IB3x16s`）。codeは `1=REGISTER_REQUIRED`、`2=SERVER_FULL`、`3=ROOM_LIMIT`、
-`4=ROOM_NOT_FOUND`、`5=ROOM_FULL`、`6=STALE_ROLE_EPOCH`、`7=INVALID_STATE`、`8=ID_CONFLICT`、
-`9=INVALID_NAMESPACE`である。
+`ERROR`の本文は24バイトです。`struct`形式`<IB3x16s`の順に`code:u32`、`request_type:u8`、`reserved` 3バイト、要求に関する`context` 16バイトを並べます。エラーコードは`1=REGISTER_REQUIRED`、`2=SERVER_FULL`、`3=ROOM_LIMIT`、`4=ROOM_NOT_FOUND`、`5=ROOM_FULL`、`6=STALE_ROLE_EPOCH`、`7=INVALID_STATE`、`8=ID_CONFLICT`、`9=INVALID_NAMESPACE`です。
 
 ### UDS_DATA
 
-`protocol.UDS_DATA`は`<16s H H B B H I I`。payloadはこのstructの後ろに続く。
+`protocol.UDS_DATA`の`struct`形式は`<16s H H B B H I I`です。32バイトのヘッダーの後ろにペイロードが続きます。
 
-| offset | size | field |
+| 位置 | 長さ | 項目 |
 |---:|---:|---|
-| 0 | 16 | scope（送信元clientのscope。hostはroom_id、guestはmembership_id。非zero 16 bytes） |
-| 16 | 2 | src node（1..16） |
-| 18 | 2 | dst node（1..16、`0xFFFF`はbroadcast） |
-| 20 | 1 | channel（非zero） |
-| 21 | 1 | reserved `0` |
-| 22 | 2 | payload length（最大`0x5C6`） |
-| 24 | 4 | FNV-1a 32-bit checksum（payload対象） |
-| 28 | 4 | source generation（非zero） |
+| 0 | 16 | `scope`。`host`は`room_id`、`guest`は`membership_id`。16バイト全体が0の値は禁止 |
+| 16 | 2 | `src_node`。1..16 |
+| 18 | 2 | `dst_node`。1..16。`0xFFFF`は全員宛て |
+| 20 | 1 | `channel`。0以外 |
+| 21 | 1 | `reserved`。0 |
+| 22 | 2 | `payload_len`。最大`0x5C6` |
+| 24 | 4 | `checksum`。ペイロードを対象にしたFNV-1a 32-bit値 |
+| 28 | 4 | `source_generation`。0以外 |
 
-`dst=0xFFFF`は`FLAG_BROADCAST`、それ以外は`FLAG_UNICAST`を要求する。受信packetのscopeは送信元
-clientのscopeと一致する必要があり、Relayは保存済みのclient roleとroom関係からroomを決める。hostの
-scopeはroom_id、guestのscopeはmembership_idである。宛先ごとにscopeを詰め直し、hostとrole未確定の
-宛先へはroom_id、guestへはそのmembership_idを入れる。src node、dst node、channel、source
-generationは受信値を保ち、reservedは0、payload lengthとchecksumはpayloadから再計算する。payloadは
-byte-exactのまま中継する。
+`dst_node == 0xFFFF`では`FLAG_BROADCAST`、それ以外では`FLAG_UNICAST`が必要です。受信した`scope`が送信元クライアントの`scope`と一致しなければ破棄します。`host`の`scope`は`room_id`、`guest`の`scope`は`membership_id`です。Relayは保存済みの`role`と部屋の所属情報から宛先を決め、相手ごとに`scope`を設定し直します。`host`と`role`未確定の宛先には`room_id`、`guest`にはその`membership_id`を入れます。
+
+Relayは`src_node`、`dst_node`、`channel`、`source_generation`、ペイロードを変更しません。`reserved`は0にし、`payload_len`と`checksum`はペイロードから計算し直します。ペイロードは同じバイト列のまま中継します。
 
 ## 関連
 
-- v4 transport実装: [`bbp_relay/transport.py`](../bbp_relay/transport.py)
-- v3 protocol実装: [`bbp_relay/protocol.py`](../bbp_relay/protocol.py)
-- 起動・設定・運用: [`README.md`](../README.md)
+- v4の実装: [`bbp_relay/transport.py`](../bbp_relay/transport.py)
+- v3の実装: [`bbp_relay/protocol.py`](../bbp_relay/protocol.py)
+- 導入と運用: [`README.md`](../README.md)

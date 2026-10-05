@@ -1,12 +1,6 @@
-import base64
-import http.client
 import json
-import queue
 import struct
-import tempfile
-import threading
 import uuid
-from pathlib import Path
 
 from bbp_relay import protocol as v3
 from bbp_relay import relay as relay_core

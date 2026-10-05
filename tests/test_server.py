@@ -53,7 +53,7 @@ def _room_create(epoch, room):
     return struct.pack("<Q16s", epoch, room) + network + node
 
 def test_encrypted_register_and_heartbeat_reach_existing_relay_core():
-    
+
     endpoint = ("192.0.2.10", 40000)
     client = v4.Client(private_key=bytes(range(1, 33)))
     service = server_module.SecureRelay(
@@ -81,7 +81,7 @@ def test_encrypted_register_and_heartbeat_reach_existing_relay_core():
     assert service.transport.sessions[client.connection_id].active
 
 def test_probe_status_are_encrypted_and_plain_v3_is_silent():
-    
+
     endpoint = ("192.0.2.10", 40000)
     client = v4.Client(private_key=bytes(range(1, 33)))
     service = server_module.SecureRelay(
@@ -103,7 +103,7 @@ def test_probe_status_are_encrypted_and_plain_v3_is_silent():
     assert messages[0].body == b"12345678"
 
 def test_transport_status_reports_v4_sessions_without_secrets():
-    
+
     endpoint = ("192.0.2.10", 40000)
     client = v4.Client(private_key=bytes(range(1, 33)))
     service = server_module.SecureRelay(
@@ -141,7 +141,7 @@ def test_transport_status_reports_v4_sessions_without_secrets():
     assert "connection_id" not in encoded
 
 def test_rtt_probe_is_encrypted_and_updates_admin_status():
-    
+
     endpoint = ("192.0.2.10", 40000)
     client = v4.Client(private_key=bytes(range(1, 33)))
     service = server_module.SecureRelay(
@@ -169,7 +169,7 @@ def test_rtt_probe_is_encrypted_and_updates_admin_status():
     assert service.app.admin_status(27.025)["clients"][0]["rtt_ms"] == 25
 
 def test_capture_observes_only_accepted_inner_datagrams_byte_exact():
-    
+
     endpoint = ("192.0.2.10", 40000)
 
     class Capture:
@@ -229,7 +229,7 @@ def test_capture_observes_only_accepted_inner_datagrams_byte_exact():
     assert "capture.sock" not in encoded and "connection_id" not in encoded
 
 def test_capture_failure_does_not_change_relay_reply_or_session():
-    
+
     endpoint = ("192.0.2.10", 40000)
 
     class BrokenCapture:

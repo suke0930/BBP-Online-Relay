@@ -16,26 +16,24 @@ python3 -m venv .venv
 python -m pip install .
 ```
 
-Generate a random token for admin Basic authentication. Store the displayed plain token securely (e.g., in a password manager):
+Generate a token for admin Basic authentication and derive its hash:
 
 ```sh
 python -c 'import secrets; print(secrets.token_urlsafe(32))'
 bbp-relay --hash-admin-token
 ```
 
-The second command interactively prompts for the token and prints its salted SHA-256 hash. Input is hidden in standard terminals. Avoid piping input in non-terminal environments to prevent credentials from being echoed. Always store the salted hash in environment variables—never the plain token.
-
-Replace `BBP_RELAY_ADMIN_TOKEN_HASH` with the printed hash value. Below is an example of running the server directly in the foreground (press Ctrl-C to stop). For permanent deployments, running under a service manager such as systemd or a container is recommended:
+Set the generated hash in your environment and launch the server:
 
 ```sh
 export BBP_RELAY_ADMIN_USER=admin
-export BBP_RELAY_ADMIN_TOKEN_HASH='sha256:<salt-hex>:<digest-hex>'
+export BBP_RELAY_ADMIN_TOKEN_HASH='<generated-hash>'
 mkdir -p data
 bbp-relay --bind 0.0.0.0:24873 --admin-bind 127.0.0.1:24874 \
   --ban-file data/bans.json
 ```
 
-When run under Python, the application does not automatically load `.env` files. Set environment variables in the launching shell. `BBP_RELAY_ADMIN_USER` defaults to `admin` if omitted. `BBP_RELAY_ADMIN_TOKEN_HASH` is required.
+`BBP_RELAY_ADMIN_USER` defaults to `admin` if omitted.
 
 ## Networking and Admin Dashboard
 
@@ -77,44 +75,36 @@ cp data/bans.json data/bans-backup.json
 cp data/bans-backup.json data/bans.json
 ```
 
-Restart the server using your usual startup method.
-
 ---
 
 ## Docker Compose
 
-If Docker Engine and Docker Compose are installed, you can run the relay via Compose. Compose automatically loads `.env`. Build the local image first:
+You can also run the relay using Docker Compose:
 
 ```sh
-docker build -t bbp-online-relay:local .
-```
+# Build local image
+docker compose build
 
-Create `.env`:
-
-```sh
+# Prepare configuration
 cp .env.example .env
-chmod 600 .env
-```
 
-Generate an admin token and its hash using the container:
-
-```sh
+# Generate token and admin hash
 docker run --rm bbp-online-relay:local python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
 docker run --rm -it bbp-online-relay:local bbp-relay --hash-admin-token
 ```
 
-Set the generated hash in `BBP_RELAY_ADMIN_TOKEN_HASH` in `.env`. Do not store the plain token in `.env`.
+Set the generated hash in `BBP_RELAY_ADMIN_TOKEN_HASH` in `.env`.
 
 `BBP_RELAY_BIND_IP` specifies the host IPv4 interface for UDP port publishing. The default `127.0.0.1` restricts access to localhost. Use `0.0.0.0` to listen on all interfaces. The admin dashboard is published strictly to host loopback `127.0.0.1:24874`.
 
-Start the service and view logs:
+Start the service:
 
 ```sh
 docker compose up -d
 docker compose logs -f relay
 ```
 
-Pressing Ctrl-C detaches from logs while the service keeps running. Use `docker compose stop relay` to stop. Access the admin dashboard locally or through your preferred secure remote connection.
+To stop the service, run `docker compose stop relay`. Access the admin dashboard locally or through your preferred secure remote connection.
 
 To update:
 

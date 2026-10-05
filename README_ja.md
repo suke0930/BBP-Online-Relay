@@ -53,7 +53,6 @@ docker compose build
 docker run --rm -it bbp-online-relay:local bbp-relay --hash-admin-token
 
 # 設定ファイルの準備（.env の BBP_RELAY_ADMIN_TOKEN_HASH へハッシュを設定）
-umask 077
 cp .env.example .env
 
 # 起動

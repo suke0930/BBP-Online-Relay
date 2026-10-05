@@ -16,26 +16,24 @@ python3 -m venv .venv
 python -m pip install .
 ```
 
-管理画面のBasic認証に使うトークンを生成します。表示されたトークンはパスワード管理ツールなどに安全に保管してください。
+管理画面のBasic認証に使うトークンを生成し、ハッシュを作成します。
 
 ```sh
 python -c 'import secrets; print(secrets.token_urlsafe(32))'
 bbp-relay --hash-admin-token
 ```
 
-2つ目のコマンドがトークンを対話入力で受け取り、ソルト付きSHA-256ハッシュを表示します。入力は通常、端末に表示されません。端末がない環境では入力が表示される場合があるため、パイプから渡さないでください。環境変数にはハッシュを設定し、平文トークンは保存しないでください。
-
-次の例では、`BBP_RELAY_ADMIN_TOKEN_HASH`の値全体を表示されたハッシュへ置き換えます。以下はフォアグラウンドで直接実行する場合の例です（停止は Ctrl-C）。常時稼働させる本番環境では、systemd などのサービス管理ツールでの常駐化も推奨されます。
+生成したハッシュを環境変数に設定して起動します。
 
 ```sh
 export BBP_RELAY_ADMIN_USER=admin
-export BBP_RELAY_ADMIN_TOKEN_HASH='sha256:<salt-hex>:<digest-hex>'
+export BBP_RELAY_ADMIN_TOKEN_HASH='<生成したハッシュ>'
 mkdir -p data
 bbp-relay --bind 0.0.0.0:24873 --admin-bind 127.0.0.1:24874 \
   --ban-file data/bans.json
 ```
 
-Pythonから起動する場合、アプリケーションは`.env`を読み込みません。起動するシェルに環境変数を設定してください。`BBP_RELAY_ADMIN_USER`は省略時に`admin`です。`BBP_RELAY_ADMIN_TOKEN_HASH`は必須です。
+`BBP_RELAY_ADMIN_USER` は省略時は `admin` となります。
 
 ## 通信先と管理画面
 
@@ -77,49 +75,36 @@ cp data/bans.json data/bans-backup.json
 cp data/bans-backup.json data/bans.json
 ```
 
-置き換え後、通常の手順でサーバーを再開します。
-
 ## Docker Compose
 
-Docker EngineとDocker Composeが利用できる場合は、Python版の代わりにComposeで起動できます。Composeは`.env`を読み込みます。先にイメージを作ると、イメージ内のコマンドでトークン生成とハッシュ作成を行えます。
+Docker Compose を利用して起動することもできます。
 
 ```sh
-docker build -t bbp-online-relay:local .
-```
+# イメージのビルド
+docker compose build
 
-`.env`を作成します。
-
-```sh
+# .env の作成
 cp .env.example .env
-chmod 600 .env
-```
 
-次のコマンドでトークンを生成し、保管します。
-
-```sh
+# トークン生成とハッシュ作成
 docker run --rm bbp-online-relay:local python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
-```
-
-続いて端末からトークンを入力し、ハッシュを作成します。端末がない環境では入力が表示される場合があるため、パイプから渡さないでください。
-
-```sh
 docker run --rm -it bbp-online-relay:local bbp-relay --hash-admin-token
 ```
 
-出力されたハッシュを`.env`の`BBP_RELAY_ADMIN_TOKEN_HASH`へ設定します。平文トークンは`.env`に書かないでください。
+出力されたハッシュを `.env` の `BBP_RELAY_ADMIN_TOKEN_HASH` に設定します。
 
 `BBP_RELAY_BIND_IP`はホスト側でUDPポートを公開するIPv4アドレスです。既定値の`127.0.0.1`ではホスト外から接続できません。LANから接続を受ける場合はホストのLANアドレス、全インターフェースで受ける場合は`0.0.0.0`を指定します。
 
 インターネット越しに使う場合は、ルーターのUDPポート`24873`をホストへ転送し、ホストのファイアウォールやクラウド側の受信ルールでも許可してください。3DSには外部から到達できるIPv4アドレスを設定します。管理HTTPをホスト外へ公開しないでください。Composeはホストの`127.0.0.1:24874`だけで受け付けます。
 
-設定後に起動し、ログを確認します。
+設定後にサービスを起動します。
 
 ```sh
 docker compose up -d
 docker compose logs -f relay
 ```
 
-ログ表示をCtrl-Cで終了してもサービスは動き続けます。停止には`docker compose stop relay`を使います。管理画面にはローカル環境から直接接続するか、適切な安全なリモート接続経由でアクセスしてください。
+サービスを停止する場合は `docker compose stop relay` を実行します。管理画面にはローカル環境から直接接続するか、適切な安全なリモート接続経由でアクセスしてください。
 
 更新時はコードを取得してイメージを作り直します。Composeの名前付きボリュームはそのまま使われます。
 

@@ -65,29 +65,16 @@ python -m pip install .
 
 Active rooms and player sessions reside solely in memory and reset on restart. The ban list persists in the JSON file specified by `--ban-file` (defaults to `bbp-relay-bans.json` in Python, or `/data/bans.json` in Docker). To maintain file integrity, perform backups and restores while avoiding concurrent writes.
 
-### Backup and Restore Example (Python)
+### Backup and Restore (Python)
 
-Below is an example of creating an atomic backup of `data/bans.json`:
-
-```sh
-umask 077
-mkdir -p data
-if [ -e data/bans.json ] || [ -L data/bans.json ]; then
-  cat data/bans.json
-else
-  printf '[]\n'
-fi > data/bans-backup.tmp.json &&
-  mv data/bans-backup.tmp.json data/bans-backup.json
-```
-
-To restore, stop the server, validate the backup file format, and replace atomically:
+The ban list is stored in the JSON file specified by `--ban-file`. When performing backups or restores, copy the file while the server is stopped or without write contention:
 
 ```sh
-. .venv/bin/activate
-umask 077
-cat data/bans-backup.json > data/bans-restore.tmp.json &&
-  python -c 'from bbp_relay.admin import load_bans; load_bans("data/bans-restore.tmp.json")' &&
-  mv data/bans-restore.tmp.json data/bans.json
+# Backup
+cp data/bans.json data/bans-backup.json
+
+# Restore (perform while server is stopped)
+cp data/bans-backup.json data/bans.json
 ```
 
 Restart the server using your usual startup method.
@@ -102,11 +89,11 @@ If Docker Engine and Docker Compose are installed, you can run the relay via Com
 docker build -t bbp-online-relay:local .
 ```
 
-Create `.env` with restricted permissions:
+Create `.env`:
 
 ```sh
-umask 077
 cp .env.example .env
+chmod 600 .env
 ```
 
 Generate an admin token and its hash using the container:
@@ -138,30 +125,17 @@ docker compose up -d --build
 
 The ban list is stored inside the named volume `bbp-online-relay-data` at `/data/bans.json`.
 
-### Backup and Restore Example (Docker Compose)
+### Backup and Restore (Docker Compose)
 
-Backup the ban list to host storage:
-
-```sh
-umask 077
-mkdir -p data
-docker compose exec -T relay sh -c '
-  if [ -e /data/bans.json ] || [ -L /data/bans.json ]; then
-    cat /data/bans.json
-  else
-    printf "[]\\n"
-  fi
-' > data/bans-backup.tmp.json &&
-  mv data/bans-backup.tmp.json data/bans-backup.json
-```
-
-To restore, stop the service, validate format in a temporary container, and restart:
+Under Docker Compose, the ban list is stored at `/data/bans.json` inside the named volume. Use `docker compose cp` to backup and restore:
 
 ```sh
-docker compose stop relay &&
-docker compose run --rm -T --no-deps --entrypoint sh relay \
-  -c 'umask 077; cat > /data/bans-restore.tmp.json && python3 -c "from bbp_relay.admin import load_bans; load_bans(\"/data/bans-restore.tmp.json\")" && mv /data/bans-restore.tmp.json /data/bans.json' \
-  < data/bans-backup.json &&
+# Backup
+docker compose cp relay:/data/bans.json ./bans-backup.json
+
+# Restore (stop container first)
+docker compose stop relay
+docker compose cp ./bans-backup.json relay:/data/bans.json
 docker compose start relay
 ```
 
@@ -199,25 +173,25 @@ docker compose restart relay
 bbp-relay-edge --listen 0.0.0.0:24873 --relay relay.example:24873
 ```
 
-### Decrypted Traffic Capture (Sensitive)
+### Packet Capture (Debugging)
 
-Traffic captures contain decrypted application data and should be handled with extreme care. Under Python, supply `--capture-socket /tmp/bbp-relay-capture.sock` when launching `bbp-relay`. Run the collector in a separate terminal:
+For protocol analysis and troubleshooting, `bbp-relay-capture` can record decrypted packets handled by the relay in PCAPNG format.
+
+Under Python, pass `--capture-socket /tmp/bbp-relay-capture.sock` when launching `bbp-relay`. Run the collector in a separate terminal:
 
 ```sh
-umask 077
 .venv/bin/bbp-relay-capture --socket /tmp/bbp-relay-capture.sock \
-  --output private-capture.pcapng
+  --output capture.pcapng
 ```
 
 Under Docker Compose, the capture socket is enabled by default. Stream capture output to host storage:
 
 ```sh
-umask 077
 docker compose exec -T relay bbp-relay-capture \
-  --socket /tmp/bbp-relay-capture.sock --output - > private-capture.pcapng
+  --socket /tmp/bbp-relay-capture.sock --output - > capture.pcapng
 ```
 
-If the capture tool reports `gaps` or the relay status indicates `dropped` packets, some datagrams may have been missed during recording. Captures may contain player names, PIN codes, and in-game packet data. Store capture files only in secure storage (`0600`) and never commit them to version control.
+Capture files contain decrypted game traffic and player information; handle them with care. The resulting `.pcapng` file can be analyzed directly with Wireshark.
 
 ---
 

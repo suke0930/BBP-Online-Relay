@@ -65,29 +65,16 @@ python -m pip install .
 
 部屋と接続状態はプロセス内に保持するため、再起動すると消えます。接続禁止リストは`--ban-file`で指定したJSONファイル（Python版既定: `bbp-relay-bans.json`、Docker版: `/data/bans.json`）に保存されます。データの破損を防ぐため、稼働中の競合書き込みを避け整合性を保ってバックアップ・復元を行ってください。
 
-### 手動バックアップと復元の例（Python版）
+### バックアップと復元（Python版）
 
-以下は`data/bans.json`をアトミックに退避する例です。
-
-```sh
-umask 077
-mkdir -p data
-if [ -e data/bans.json ] || [ -L data/bans.json ]; then
-  cat data/bans.json
-else
-  printf '[]\n'
-fi > data/bans-backup.tmp.json &&
-  mv data/bans-backup.tmp.json data/bans-backup.json
-```
-
-復元時はサーバーを停止し、一時ファイルへ読み込んで形式を検査した上で安全に置き換えます。
+接続禁止リストは `--ban-file` で指定した JSON ファイルに保存されています。バックアップや復元を行う際は、サーバー停止時または競合のない状態でファイルをコピーしてください。
 
 ```sh
-. .venv/bin/activate
-umask 077
-cat data/bans-backup.json > data/bans-restore.tmp.json &&
-  python -c 'from bbp_relay.admin import load_bans; load_bans("data/bans-restore.tmp.json")' &&
-  mv data/bans-restore.tmp.json data/bans.json
+# バックアップ
+cp data/bans.json data/bans-backup.json
+
+# 復元（サーバー停止中に行う）
+cp data/bans-backup.json data/bans.json
 ```
 
 置き換え後、通常の手順でサーバーを再開します。
@@ -100,11 +87,11 @@ Docker EngineとDocker Composeが利用できる場合は、Python版の代わ�
 docker build -t bbp-online-relay:local .
 ```
 
-`.env`を作成し、権限を制限します。
+`.env`を作成します。
 
 ```sh
-umask 077
 cp .env.example .env
+chmod 600 .env
 ```
 
 次のコマンドでトークンを生成し、保管します。
@@ -143,30 +130,17 @@ docker compose up -d --build
 
 Docker版でも部屋と接続状態は再起動で消えます。接続禁止リストは名前付きボリューム`bbp-online-relay-data`の`/data/bans.json`に保存されます。
 
-### 手動バックアップと復元の例（Docker版）
+### バックアップと復元（Docker版）
 
-以下はホストの`data/`へバックアップを退避する例です。リストが存在しない場合は空の`[]`を出力します。読み込みや転送に失敗した場合は一時ファイルを置き換えず、前回のバックアップを残します。
-
-```sh
-umask 077
-mkdir -p data
-docker compose exec -T relay sh -c '
-  if [ -e /data/bans.json ] || [ -L /data/bans.json ]; then
-    cat /data/bans.json
-  else
-    printf "[]\\n"
-  fi
-' > data/bans-backup.tmp.json &&
-  mv data/bans-backup.tmp.json data/bans-backup.json
-```
-
-復元前にサービスを停止します。一時コンテナでバックアップの形式を検査し、読み込みが成功した場合だけボリューム内のリストを置き換えます。その後、サービスを起動します。読み込みや検査に失敗した場合、サービスは停止したままです。
+Docker Compose では、接続禁止リストは名前付きボリューム内の `/data/bans.json` に保存されています。`docker compose cp` コマンドでホストとの間で退避・復元できます。
 
 ```sh
-docker compose stop relay &&
-docker compose run --rm -T --no-deps --entrypoint sh relay \
-  -c 'umask 077; cat > /data/bans-restore.tmp.json && python3 -c "from bbp_relay.admin import load_bans; load_bans(\"/data/bans-restore.tmp.json\")" && mv /data/bans-restore.tmp.json /data/bans.json' \
-  < data/bans-backup.json &&
+# バックアップ
+docker compose cp relay:/data/bans.json ./bans-backup.json
+
+# 復元（コンテナ停止後に行う）
+docker compose stop relay
+docker compose cp ./bans-backup.json relay:/data/bans.json
 docker compose start relay
 ```
 
@@ -198,30 +172,28 @@ bbp-relay-edge --listen 0.0.0.0:24873 --relay relay.example:24873
 
 3DSにはEdgeのIPv4アドレスとポート`24873`を設定します。Edgeから中継サーバーのUDPポート`24873`へ到達できるようにし、Edge側のファイアウォールやNAT転送も設定してください。
 
-### 復号後の通信記録
+### パケットキャプチャ（デバッグ用）
 
-通信記録は機微情報を含むため、必要な場合だけ使ってください。Python版では中継サーバーの起動コマンドに`--capture-socket /tmp/bbp-relay-capture.sock`を追加します。起動後に別の端末で収集ツールを実行します。
+通信のトラブルシューティングやプロトコル解析用に、`bbp-relay-capture` ツールを使って中継サーバーが復号したパケットを PCAPNG 形式で保存できます。
+
+Python版では、中継サーバーの起動オプションに `--capture-socket /tmp/bbp-relay-capture.sock` を追加します。起動後に別の端末で収集ツールを実行します。
 
 ```sh
-umask 077
 .venv/bin/bbp-relay-capture --socket /tmp/bbp-relay-capture.sock \
-  --output private-capture.pcapng
+  --output capture.pcapng
 ```
 
-収集はCtrl-Cで止めます。記録ファイルのアクセス権は`0600`です。PCAPNGのIP・UDPヘッダーは解析用に生成した値で、UDPペイロードには復号後の内側データグラムが入ります。
-
-`gaps` や中継サーバー側の `dropped` が記録されている場合、パケットの欠落が生じている可能性があります。記録にはPINやゲームデータが含まれる場合があるため、共有せずリポジトリにも追加しないでください。
-
-Docker Composeではcapture socketが起動時に設定されています。次のコマンドは記録を標準出力へ送り、ホスト側へ保存します。
+Docker Compose ではキャプチャ用ソケットが既定で有効になっています。次のコマンドでホスト側へパケットを保存できます。
 
 ```sh
-umask 077
 docker compose exec -T relay bbp-relay-capture \
-  --socket /tmp/bbp-relay-capture.sock --output - > private-capture.pcapng
+  --socket /tmp/bbp-relay-capture.sock --output - > capture.pcapng
 ```
+
+キャプチャファイルには復号後の通信内容やプレイヤー情報が含まれるため、取り扱いにはご注意ください。保存した `.pcapng` ファイルは Wireshark 等で開いて解析できます。
 
 ## 通信とデータの扱い
 
 3DSとリレー間の通信には暗号化を使います。中継サーバーは通信を復号します。Noise NNでは接続先サーバーの身元を認証しません。信頼できる運営者を選んでください。
 
-部屋や接続状態はメモリー上にあり、再起動すると消えます。接続禁止リストはJSONファイルに保存します。GeoIPを使うときはデータベースを別途配置します。captureを有効にすると、復号後のデータもファイルへ保存します。
+部屋や接続状態はメモリー上にあり、再起動すると消えます。接続禁止リストはJSONファイルに保存します。GeoIPを使うときはデータベースを別途配置します。キャプチャを有効にすると、復号後のデータもファイルへ保存します。

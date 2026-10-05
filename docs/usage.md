@@ -1,10 +1,12 @@
-# 中継サーバーの運用
+# Relay Server Operation Guide
 
-このガイドは、自分で中継サーバーを用意して運営する人向けです。3DS側の導入やRosalinaメニューの操作は[Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online)を参照してください。参加する各3DSで同じ中継サーバーのIPv4アドレスとUDPポートを設定します。
+[English](usage.md) | [日本語](usage_ja.md)
 
-## Pythonでの導入
+This guide is for administrators hosting their own relay server. For 3DS installation and Rosalina menu usage, see [Luma3DS-BBP-Online](https://github.com/suke0930/Luma3DS-BBP-Online). Participating 3DS consoles must configure the same relay server IPv4 address and UDP port.
 
-Python 3.12以上が必要です。リポジトリを取得し、通常ユーザーの権限で仮想環境へインストールして、その環境から起動します。
+## Python Deployment
+
+Python 3.12 or newer is required. Clone the repository and install it into a virtual environment under an unprivileged user:
 
 ```sh
 git clone https://github.com/suke0930/BBP-Online-Relay.git
@@ -14,16 +16,16 @@ python3 -m venv .venv
 python -m pip install .
 ```
 
-管理画面のBasic認証に使うトークンを生成します。表示されたトークンはパスワード管理ツールなどに保管してください。
+Generate a random token for admin Basic authentication. Store the displayed plain token securely in a password manager:
 
 ```sh
 python -c 'import secrets; print(secrets.token_urlsafe(32))'
 bbp-relay --hash-admin-token
 ```
 
-2つ目のコマンドがトークンを対話入力で受け取り、ソルト付きSHA-256ハッシュを表示します。入力は通常、端末に表示されません。端末がない環境では入力が表示される場合があるため、パイプから渡さないでください。環境変数にはハッシュを設定し、平文トークンは保存しないでください。
+The second command interactively prompts for the token and prints its salted SHA-256 hash. Input is hidden in standard terminals. Avoid piping input in non-terminal environments to prevent credentials from being echoed. Always store the salted hash in environment variables—never the plain token.
 
-次の例では、`BBP_RELAY_ADMIN_TOKEN_HASH`の値全体を表示されたハッシュへ置き換えます。サーバーはフォアグラウンドで起動し、Ctrl-Cで停止します。
+Replace `BBP_RELAY_ADMIN_TOKEN_HASH` with the printed hash value. Run the server in the foreground (press Ctrl-C to stop):
 
 ```sh
 export BBP_RELAY_ADMIN_USER=admin
@@ -33,25 +35,25 @@ bbp-relay --bind 0.0.0.0:24873 --admin-bind 127.0.0.1:24874 \
   --ban-file data/bans.json
 ```
 
-Pythonから起動する場合、アプリケーションは`.env`を読み込みません。起動するシェルに環境変数を設定してください。`BBP_RELAY_ADMIN_USER`は省略時に`admin`です。`BBP_RELAY_ADMIN_TOKEN_HASH`は必須です。
+When run under Python, the application does not automatically load `.env` files. Set environment variables in the launching shell. `BBP_RELAY_ADMIN_USER` defaults to `admin` if omitted. `BBP_RELAY_ADMIN_TOKEN_HASH` is required.
 
-## 通信先と管理画面
+## Networking and Admin Dashboard
 
-中継サーバーはUDPポート`24873`で3DSからの通信を受け付けます。`--bind`の既定値は`0.0.0.0:24873`です。同じLAN内では3DSにサーバーのLAN側IPv4アドレスを設定します。インターネット越しでは、3DSから到達できるサーバーのIPv4アドレスを設定してください。
+The relay server receives UDP traffic from 3DS consoles on port `24873` (`--bind` defaults to `0.0.0.0:24873`). For local LAN play, point 3DS consoles to the server's LAN IPv4 address. For internet play, configure the server's publicly reachable IPv4 address on the 3DS.
 
-サーバーがNATルーターの内側にある場合は、ルーターでUDPポート`24873`をサーバーのLANアドレスへ転送します。ホストのファイアウォールやクラウド側の受信ルールでも同ポートを許可してください。サーバーの`--bind`には通常`0.0.0.0`を指定し、外部から接続するときも公開IPv4アドレス自体をサーバーのインターフェースへ割り当てる必要はありません。
+If the server is behind a NAT router, configure UDP port forwarding on port `24873` to the server's local IP, and ensure the port is open in your host firewall or cloud security groups. Binding to `0.0.0.0` is standard; the server interface does not require the public IPv4 address to be assigned locally. You can also specify `--public-listener <public-ip>:24873` to show your external address on the admin dashboard.
 
-管理HTTPは`--admin-bind`の既定値どおり`127.0.0.1:24874`で受け付け、外部へ直接公開しないでください。管理画面を見る端末からSSHトンネルを開きます。
+The admin HTTP interface binds to `127.0.0.1:24874` by default. **Never expose the admin port directly to the internet.** Access it via an SSH tunnel:
 
 ```sh
 ssh -N -L 24874:127.0.0.1:24874 remote-user@relay.example
 ```
 
-トンネルを開いた端末のブラウザーで`http://127.0.0.1:24874`へ接続します。ユーザー名は`BBP_RELAY_ADMIN_USER`、パスワードは生成した平文トークンです。`Relay RTT`は3DSと中継サーバー間の往復時間です。`client.id`は3DS側で変更できる識別子で、認証には使いません。管理画面では`client.id`またはIPv4アドレス・CIDRを接続禁止リストに登録できます。
+Open `http://127.0.0.1:24874` in your browser. The username is `BBP_RELAY_ADMIN_USER`, and the password is the generated plain token. `Relay RTT` measures the round-trip latency between the 3DS and the relay server. `client.id` is a user-configurable identifier on the 3DS and is not used for authentication. You can ban malicious clients by `client.id` or IPv4 address/CIDR from the dashboard.
 
-## 停止、更新、保存データ
+## Lifecycle, Updates, and Data Persistence
 
-Python版は起動した端末でCtrl-Cを押すと停止します。更新時はコードを取得し、仮想環境へ再インストールします。最初に環境変数を設定したシェルから、起動コマンドをもう一度実行してください。
+To update, pull the latest code and reinstall into the virtual environment:
 
 ```sh
 git pull
@@ -59,9 +61,11 @@ git pull
 python -m pip install .
 ```
 
-部屋と接続状態はプロセス内に保持するため、再起動すると消えます。接続禁止リストは`--ban-file`で指定したJSONファイルに保存されます。バックアップと復元はサーバーを実行するユーザーで行います。
+Active rooms and player sessions reside solely in memory and reset on restart. The ban list persists in the JSON file specified by `--ban-file`. Perform backups and restores using the server's system user.
 
-バックアップ先を別ファイルに作り、コピーが成功した場合だけ置き換えます。リストがまだ無い場合は空の`[]`を保存します。読み込みに失敗すると置き換えを行わず、前回のバックアップを残します。
+### Backup and Restore (Python)
+
+Create a temporary backup file with restricted permissions and replace atomically:
 
 ```sh
 umask 077
@@ -74,7 +78,7 @@ fi > data/bans-backup.tmp.json &&
   mv data/bans-backup.tmp.json data/bans-backup.json
 ```
 
-復元時はサーバーを停止します。一時ファイルへ読み込んで形式を検査し、成功した場合だけ現在のリストと置き換えます。
+To restore, stop the server, validate the backup file format, and replace atomically:
 
 ```sh
 . .venv/bin/activate
@@ -84,62 +88,57 @@ cat data/bans-backup.json > data/bans-restore.tmp.json &&
   mv data/bans-restore.tmp.json data/bans.json
 ```
 
-置き換え後、停止前と同じ環境変数と起動コマンドで再開します。
+Restart the server using your usual startup command.
+
+---
 
 ## Docker Compose
 
-Docker EngineとDocker Composeが利用できる場合は、Python版の代わりにComposeで起動できます。Composeは`.env`を読み込みます。先にイメージを作ると、イメージ内のコマンドでトークン生成とハッシュ作成を行えます。
+If Docker Engine and Docker Compose are installed, you can run the relay via Compose. Compose automatically loads `.env`. Build the local image first:
 
 ```sh
 docker build -t bbp-online-relay:local .
 ```
 
-`.env`を作成し、権限を制限します。
+Create `.env` with restricted permissions:
 
 ```sh
 umask 077
 cp .env.example .env
 ```
 
-次のコマンドでトークンを生成し、保管します。
+Generate an admin token and its hash using the container:
 
 ```sh
 docker run --rm bbp-online-relay:local python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
-```
-
-続いて端末からトークンを入力し、ハッシュを作成します。端末がない環境では入力が表示される場合があるため、パイプから渡さないでください。
-
-```sh
 docker run --rm -it bbp-online-relay:local bbp-relay --hash-admin-token
 ```
 
-出力されたハッシュを`.env`の`BBP_RELAY_ADMIN_TOKEN_HASH`へ設定します。平文トークンは`.env`に書かないでください。
+Set the generated hash in `BBP_RELAY_ADMIN_TOKEN_HASH` in `.env`. Do not store the plain token in `.env`.
 
-`BBP_RELAY_BIND_IP`はホスト側でUDPポートを公開するIPv4アドレスです。既定値の`127.0.0.1`ではホスト外から接続できません。LANから接続を受ける場合はホストのLANアドレス、全インターフェースで受ける場合は`0.0.0.0`を指定します。
+`BBP_RELAY_BIND_IP` specifies the host IPv4 interface for UDP port publishing. The default `127.0.0.1` restricts access to localhost. Use `0.0.0.0` to listen on all interfaces. The admin dashboard is published strictly to host loopback `127.0.0.1:24874`.
 
-インターネット越しに使う場合は、ルーターのUDPポート`24873`をホストへ転送し、ホストのファイアウォールやクラウド側の受信ルールでも許可してください。3DSには外部から到達できるIPv4アドレスを設定します。管理HTTPをホスト外へ公開しないでください。Composeはホストの`127.0.0.1:24874`だけで受け付けます。
-
-設定後に起動し、ログを確認します。
+Start the service and view logs:
 
 ```sh
 docker compose up -d
 docker compose logs -f relay
 ```
 
-ログ表示をCtrl-Cで終了してもサービスは動き続けます。停止には`docker compose stop relay`を使います。管理画面にはSSHトンネルから接続してください。
+Pressing Ctrl-C detaches from logs while the service keeps running. Use `docker compose stop relay` to stop. Connect to the admin dashboard via SSH tunnel.
 
-更新時はコードを取得してイメージを作り直します。Composeの名前付きボリュームはそのまま使われます。
+To update:
 
 ```sh
 git pull
 docker compose up -d --build
 ```
 
-Docker版でも部屋と接続状態は再起動で消えます。接続禁止リストは名前付きボリューム`bbp-online-relay-data`の`/data/bans.json`に保存されます。
+The ban list is stored inside the named volume `bbp-online-relay-data` at `/data/bans.json`.
 
-### Docker版の接続禁止リスト
+### Backup and Restore (Docker Compose)
 
-バックアップはホストの`data/`へ保存します。リストが存在しない場合は空の`[]`を出力します。読み込みや転送に失敗した場合は一時ファイルを置き換えず、前回のバックアップを残します。
+Backup the ban list to host storage:
 
 ```sh
 umask 077
@@ -154,7 +153,7 @@ docker compose exec -T relay sh -c '
   mv data/bans-backup.tmp.json data/bans-backup.json
 ```
 
-復元前にサービスを停止します。一時コンテナでバックアップの形式を検査し、読み込みが成功した場合だけボリューム内のリストを置き換えます。その後、サービスを起動します。読み込みや検査に失敗した場合、サービスは停止したままです。
+To restore, stop the service, validate format in a temporary container, and restart:
 
 ```sh
 docker compose stop relay &&
@@ -164,11 +163,15 @@ docker compose run --rm -T --no-deps --entrypoint sh relay \
 docker compose start relay
 ```
 
-## 任意機能
+---
 
-### GeoIPの国表示
+## Optional Features
 
-GeoIPデータベースは同梱しません。[DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite)の利用条件と帰属表示を確認してください。Python版では、仮想環境を有効にして次のコマンドで更新し、起動時に`--country-db`を指定します。更新に失敗した場合は既存データベースを置き換えません。
+### GeoIP Country Display
+
+GeoIP databases are not bundled. Refer to the terms and attribution requirements of [DB-IP Country Lite](https://db-ip.com/db/download/ip-to-country-lite).
+
+Under Python, download the current database using the included script and pass `--country-db`:
 
 ```sh
 . .venv/bin/activate
@@ -180,21 +183,23 @@ bbp-relay --bind 0.0.0.0:24873 --admin-bind 127.0.0.1:24874 \
   --ban-file data/bans.json --country-db geoip/dbip-country-lite.mmdb
 ```
 
-Docker Composeでは、ホスト上のMMDBを`.env`の`BBP_RELAY_GEOIP_DIR`で指定したディレクトリに置きます。既定のディレクトリは`./geoip`です。コンテナは`/geoip`へ読み取り専用でマウントし、`/geoip/dbip-country-lite.mmdb`を読み込みます。同じ場所のDBを更新した後は`docker compose restart relay`で再読込します。マウント元を変更した場合は`docker compose up -d --force-recreate relay`でコンテナを作り直してください。
+Under Docker Compose, place the `.mmdb` file on the host directory specified by `BBP_RELAY_GEOIP_DIR` (defaults to `./geoip`). The container mounts this directory read-only to `/geoip` and loads `/geoip/dbip-country-lite.mmdb`. After updating the file, restart the container:
 
-### Edge中継
+```sh
+docker compose restart relay
+```
 
-Edgeは、3DSと中継サーバーの間に置く任意のUDP転送プログラムです。中継サーバーとは別の端末またはプロセスで起動します。暗号化されたUDPデータグラムをそのまま転送し、内容の解析や認証はしません。
+### Edge Forwarder
+
+`bbp-relay-edge` is an optional lightweight UDP forwarder that can sit between 3DS consoles and the central relay. It forwards encrypted UDP datagrams without inspecting or modifying payloads:
 
 ```sh
 bbp-relay-edge --listen 0.0.0.0:24873 --relay relay.example:24873
 ```
 
-3DSにはEdgeのIPv4アドレスとポート`24873`を設定します。Edgeから中継サーバーのUDPポート`24873`へ到達できるようにし、Edge側のファイアウォールやNAT転送も設定してください。
+### Decrypted Traffic Capture (Sensitive)
 
-### 復号後の通信記録
-
-通信記録は機微情報を含むため、必要な場合だけ使ってください。Python版では中継サーバーの起動コマンドに`--capture-socket /tmp/bbp-relay-capture.sock`を追加します。起動後に別の端末で収集ツールを実行します。
+Traffic captures contain decrypted application data and should be handled with extreme care. Under Python, supply `--capture-socket /tmp/bbp-relay-capture.sock` when launching `bbp-relay`. Run the collector in a separate terminal:
 
 ```sh
 umask 077
@@ -202,11 +207,7 @@ umask 077
   --output private-capture.pcapng
 ```
 
-収集はCtrl-Cで止めます。記録ファイルのアクセス権は`0600`です。PCAPNGのIP・UDPヘッダーは解析用に生成した値で、UDPペイロードには復号後の内側データグラムが入ります。
-
-`gaps`または中継サーバーの`dropped`が0より大きい区間には記録の欠落があります。記録が無いだけでは通信が無かったとは判断できません。記録にはPINやゲームデータが含まれる場合があるため、共有せずリポジトリにも追加しないでください。
-
-Docker Composeではcapture socketが起動時に設定されています。次のコマンドは記録を標準出力へ送り、ホスト側へ保存します。
+Under Docker Compose, the capture socket is enabled by default. Stream capture output to host storage:
 
 ```sh
 umask 077
@@ -214,8 +215,12 @@ docker compose exec -T relay bbp-relay-capture \
   --socket /tmp/bbp-relay-capture.sock --output - > private-capture.pcapng
 ```
 
-## 通信とデータの扱い
+Captures may contain player names, PIN codes, and in-game packet data. Store capture files only in secure storage (`0600`) and never commit them to version control.
 
-3DSとリレー間の通信には暗号化を使います。中継サーバーは通信を復号します。Noise NNでは接続先サーバーの身元を認証しません。信頼できる運営者を選んでください。
+---
 
-部屋や接続状態はメモリー上にあり、再起動すると消えます。接続禁止リストはJSONファイルに保存します。GeoIPを使うときはデータベースを別途配置します。captureを有効にすると、復号後のデータもファイルへ保存します。
+## Security and Privacy Model
+
+- **Encrypted Transport**: Traffic between the 3DS and the relay is encrypted using Noise NN (`ChaCha20-Poly1305` / `BLAKE2b`).
+- **Relay Decryption**: The relay server decrypts all inner datagrams to route packets between peers. Noise NN does not authenticate server identity. Connect only to operators you trust.
+- **Data Minimization**: Room states and player sessions exist only in memory and vanish on restart. Only administrative ban records and optional GeoIP/captures persist to disk.

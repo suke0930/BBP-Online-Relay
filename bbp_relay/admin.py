@@ -191,8 +191,8 @@ def create_admin_server(address, dashboard, commands, admin_user,
         except (AttributeError, UnicodeDecodeError, ValueError):
             return False
         token_matches = verify_admin_token(admin_token_hash, token)
-        return (secrets.compare_digest(scheme, "Basic") and
-                secrets.compare_digest(user, admin_user) and token_matches)
+        return (secrets.compare_digest(scheme.encode(), b"Basic") and
+                secrets.compare_digest(user.encode(), admin_user.encode()) and token_matches)
 
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status, body, content_type="application/json; charset=utf-8",
@@ -253,7 +253,7 @@ def create_admin_server(address, dashboard, commands, admin_user,
                 return None
             try:
                 body = json.loads(self.rfile.read(length))
-            except (UnicodeDecodeError, json.JSONDecodeError):
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
                 self._send(400, {"error": "invalid JSON"})
                 return None
             if not isinstance(body, dict):
